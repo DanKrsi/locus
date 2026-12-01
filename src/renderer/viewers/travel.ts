@@ -9,22 +9,32 @@ const EASE_CSS = 'cubic-bezier(0.65, 0, 0.35, 1)';
 
 const running = new WeakMap<HTMLElement, () => void>();
 
+/** Whether a glide is travelling in el now (one stopped by a wheel turn or a click is not). */
+export const isGliding = (el: HTMLElement) => running.has(el);
+
 /**
  * Scrolls el to the target with an ease-in-out glide; long jumps take longer but stay quick.
  * A wheel turn or click during the glide stops it. Returns the glide's duration in ms (0 = jumped),
  * or null when the view is already there (nothing to show travelling).
+ *
+ * `top` may be a function: the target is then asked again on every frame, for documents whose
+ * layout changes while the view travels (a PDF learns the size of each page it passes), so the
+ * glide lands where the place is when it arrives, not where it was when it set off. `done` is
+ * called when the glide arrives (not when it is stopped).
  */
-export function glide(el: HTMLElement, to: { top?: number; left?: number }): number | null {
+export function glide(el: HTMLElement, to: { top?: number | (() => number); left?: number }, done?: () => void): number | null {
   running.get(el)?.();
   const fromTop = el.scrollTop;
   const fromLeft = el.scrollLeft;
-  const top = Math.max(0, Math.min(to.top ?? fromTop, el.scrollHeight - el.clientHeight));
+  const aimTop = () => Math.max(0, Math.min((typeof to.top === 'function' ? to.top() : to.top) ?? fromTop, el.scrollHeight - el.clientHeight));
+  const top0 = aimTop();
   const left = Math.max(0, Math.min(to.left ?? fromLeft, el.scrollWidth - el.clientWidth));
-  const dist = Math.hypot(top - fromTop, left - fromLeft);
+  const dist = Math.hypot(top0 - fromTop, left - fromLeft);
   if (dist < 2) return null;
   if (reduced()) {
-    el.scrollTop = top;
+    el.scrollTop = top0;
     el.scrollLeft = left;
+    done?.();
     return 0;
   }
   const screens = dist / Math.max(1, el.clientHeight);
@@ -44,10 +54,13 @@ export function glide(el: HTMLElement, to: { top?: number; left?: number }): num
     if (stopped) return;
     const t = Math.min(1, (now - start) / duration);
     const e = easeInOut(t);
-    el.scrollTop = fromTop + (top - fromTop) * e;
+    el.scrollTop = fromTop + (aimTop() - fromTop) * e;
     el.scrollLeft = fromLeft + (left - fromLeft) * e;
     if (t < 1) requestAnimationFrame(step);
-    else stop();
+    else {
+      stop();
+      done?.();
+    }
   };
   requestAnimationFrame(step);
   return duration;

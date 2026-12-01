@@ -4,7 +4,7 @@ import type { Rect } from '../../core/link';
 import { Icon } from '../icons';
 import { CiteButton } from './CiteButton';
 import { openPdf, pdfjs, textInRect } from './pdf';
-import { centred, glide, pulse, settled, showTravel } from './travel';
+import { centred, glide, isGliding, pulse, settled, showTravel } from './travel';
 import type { CiteMark, ViewerProps } from './types';
 
 interface Size {
@@ -46,6 +46,38 @@ export function PdfViewer({ data, reveal, onCite, handle, marks, onMark, onPlace
         setSizes(Array.from({ length: d.numPages }, () => ({ w: first.width, h: first.height })));
         setLabels(await d.getPageLabels().catch(() => null));
         setDoc(d);
+        // Every page is first laid out at page 1's size, and learns its own when drawn. A PDF whose
+        // pages differ (a cover, a landscape table, scans) would then shift under a long jump, so
+        // the real sizes are read in the background straight away, a batch at a time.
+        let found: { i: number; w: number; h: number }[] = [];
+        const flush = () => {
+          if (cancelled || !found.length) return;
+          const batch = found;
+          found = [];
+          setSizes((prev) => {
+            const next = prev.slice();
+            let changed = false;
+            for (const f of batch)
+              if (next[f.i] && (Math.abs(next[f.i].w - f.w) > 0.5 || Math.abs(next[f.i].h - f.h) > 0.5)) {
+                next[f.i] = { w: f.w, h: f.h };
+                changed = true;
+              }
+            return changed ? next : prev;
+          });
+        };
+        let last = performance.now();
+        for (let i = 2; i <= d.numPages && !cancelled; i++) {
+          const v = await d
+            .getPage(i)
+            .then((p) => p.getViewport({ scale: 1 }))
+            .catch(() => null);
+          if (v && (Math.abs(v.width - first.width) > 0.5 || Math.abs(v.height - first.height) > 0.5)) found.push({ i: i - 1, w: v.width, h: v.height });
+          if (performance.now() - last > 250) {
+            flush();
+            last = performance.now();
+          }
+        }
+        flush();
       })
       .catch((e) => !cancelled && setError(String(e?.message ?? e)));
     return () => {
@@ -128,11 +160,26 @@ export function PdfViewer({ data, reveal, onCite, handle, marks, onMark, onPlace
     applyScroll(p, y, h);
   };
 
+  /** True while a glide is travelling: it aims at its target itself, and nothing else may move the view. */
+  const gliding = useRef(false);
+  /** The layout the view was last placed in, so a change keeps the same spot on the same page. */
+  const laidOut = useRef<{ offsets: number[]; scale: number } | null>(null);
+
   useLayoutEffect(() => {
     const pending = pendingScroll.current;
+    const el = scrollRef.current;
+    const before = laidOut.current;
+    laidOut.current = { offsets, scale };
+    if (gliding.current && el && isGliding(el)) return;
+    gliding.current = false;
     if (pending && Date.now() < pending.until) applyScroll(pending.page, pending.y, pending.h);
-    else if (doc && offsets.length) applyScroll(page);
-    if (doc && offsets.length && !readySince.current && (scrollRef.current?.clientHeight ?? 0) > 0) readySince.current = performance.now();
+    else if (doc && offsets.length && el && el.clientHeight > 0 && before && before.offsets.length === offsets.length) {
+      // Page sizes learnt later (or a new scale): the same spot on the same page stays in view.
+      let i = 0;
+      while (i + 1 < before.offsets.length && before.offsets[i + 1] <= el.scrollTop) i++;
+      el.scrollTop = offsets[i] + ((el.scrollTop - before.offsets[i]) / before.scale) * scale;
+    } else if (doc && offsets.length) applyScroll(page);
+    if (doc && offsets.length && !readySince.current && (el?.clientHeight ?? 0) > 0) readySince.current = performance.now();
   }, [offsets]);
   useEffect(() => {
     readySince.current = 0;
@@ -163,7 +210,20 @@ export function PdfViewer({ data, reveal, onCite, handle, marks, onMark, onPlace
         const to = targetTop(loc.page, loc.viewrect?.y, loc.viewrect?.h);
         const mid = el.clientHeight / 2;
         const name = (n: number) => `p ${labels?.[n - 1] ?? n}`;
-        const ms = glide(el, { top: to });
+        // The target is worked out afresh on every frame: pages passed on the way report their real
+        // sizes, which moves everything below them. Arrived, it stays pending for a moment, so sizes
+        // that report late (or the scale changing with them) still land it on the place.
+        const at = { page: loc.page, y: loc.viewrect?.y, h: loc.viewrect?.h };
+        gliding.current = true;
+        const ms = glide(
+          el,
+          { top: () => targetTop(at.page, at.y, at.h) },
+          () => {
+            gliding.current = false;
+            scrollToPage(at.page, at.y, at.h);
+          },
+        );
+        if (!ms) gliding.current = false;
         // Already there: no travel to show, just a pulse on what is cited.
         if (ms === null) pulse(el);
         else showTravel(el.parentElement!, (el.scrollTop + mid) / el.scrollHeight, (to + mid) / el.scrollHeight, name(pageRef.current), name(loc.page), ms);

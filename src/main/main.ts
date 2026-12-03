@@ -1,5 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, safeStorage, shell } from 'electron';
-import { promises as fs } from 'node:fs';
+import { createReadStream, promises as fs } from 'node:fs';
+import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Api, Settings, WorkspaceInfo } from '../shared/api';
@@ -33,10 +35,32 @@ if (process.env.LOCUS_USER_DATA) app.setPath('userData', process.env.LOCUS_USER_
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: 'locus-file', privileges: { secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
 
 let win: BrowserWindow | null = null;
 let workspace: WorkspaceInfo | null = null;
+
+/**
+ * Documents reach the window through locus-file: URLs, streamed, so the window can show how far a
+ * large file has got (one OneDrive keeps online only is downloaded as it is read). A URL needs this
+ * run's token, which only the app's own code asks for, so nothing a note shows can read files.
+ */
+const FILE_TOKEN = randomUUID();
+
+async function serveFile(req: Request): Promise<Response> {
+  const u = new URL(req.url);
+  if (u.searchParams.get('t') !== FILE_TOKEN) return new Response('Not allowed', { status: 403, headers: { 'access-control-allow-origin': '*' } });
+  const path = u.searchParams.get('p') ?? '';
+  try {
+    const full = u.searchParams.get('ext') === '1' ? path : abs(path);
+    const { size } = await fs.stat(full);
+    const body = Readable.toWeb(createReadStream(full, { highWaterMark: 1 << 20 })) as unknown as ReadableStream;
+    return new Response(body, { headers: { 'content-type': 'application/octet-stream', 'content-length': String(size), 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-length' } });
+  } catch (e) {
+    return new Response(String((e as Error)?.message ?? e), { status: 404, headers: { 'access-control-allow-origin': '*' } });
+  }
+}
 
 // ---------- Settings ----------
 
@@ -456,6 +480,9 @@ const api: Api = {
   },
   async readExternal(absPath) {
     return fs.readFile(absPath);
+  },
+  async fileToken() {
+    return FILE_TOKEN;
   },
   async openExternally(path) {
     const full = /^[A-Za-z]:[\\/]/.test(path) ? path : abs(path);
@@ -906,6 +933,7 @@ app.whenReady().then(() => {
     if (relative(RENDERER_DIR, file).startsWith('..')) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(file).toString());
   });
+  protocol.handle('locus-file', serveFile);
   createWindow();
   // Look on GitHub for a newer Locus; the renderer hears how it goes.
   startUpdates((s) => {

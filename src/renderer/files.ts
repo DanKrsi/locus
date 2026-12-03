@@ -14,11 +14,75 @@ export const sourceKey = (s: FileSource) => `${s.external ? 'ext:' : ''}${s.path
 const cache = new Map<string, Promise<Uint8Array>>();
 const MAX_ENTRIES = 24;
 
+export type LoadProgress = { key: string; done: number; total: number };
+const progressListeners = new Set<(p: LoadProgress) => void>();
+/** Hears how far large files being read have got (keyed by sourceKey). Returns a function that stops. */
+export function onLoadProgress(fn: (p: LoadProgress) => void): () => void {
+  progressListeners.add(fn);
+  return () => progressListeners.delete(fn);
+}
+/** The last progress heard for each file still being read, for a loading screen that appears late. */
+const lastProgress = new Map<string, LoadProgress>();
+export const loadProgress = (key: string) => lastProgress.get(key);
+
+/** Files this large say how far they have got while they are read. */
+const REPORT_FROM = 4 * 1024 * 1024;
+let token: Promise<string> | null = null;
+
+/**
+ * The file as it is now, streamed from the main process (locus-file: URLs), so a large one reports
+ * its progress as it arrives: read from disk (or downloaded by OneDrive) and handed to the window.
+ */
+async function streamBytes(src: FileSource): Promise<Uint8Array> {
+  token ??= api.fileToken();
+  const t = await token.catch((e) => {
+    token = null;
+    throw e;
+  });
+  const res = await fetch(`locus-file://file/?${new URLSearchParams({ p: src.path, ext: src.external ? '1' : '0', t })}`);
+  if (!res.ok) throw new Error(await res.text());
+  const total = Number(res.headers.get('content-length')) || 0;
+  if (!res.body || total < REPORT_FROM) return new Uint8Array(await res.arrayBuffer());
+  const key = sourceKey(src);
+  const tell = (done: number) => {
+    const p = { key, done, total };
+    lastProgress.set(key, p);
+    for (const fn of progressListeners) fn(p);
+  };
+  let out = new Uint8Array(total);
+  let done = 0;
+  let told = 0;
+  tell(0);
+  const reader = res.body.getReader();
+  try {
+    for (;;) {
+      const { done: end, value } = await reader.read();
+      if (end) break;
+      if (done + value.length > out.length) {
+        // The file grew while it was read: make room.
+        const bigger = new Uint8Array(Math.max(out.length * 2, done + value.length));
+        bigger.set(out.subarray(0, done));
+        out = bigger;
+      }
+      out.set(value, done);
+      done += value.length;
+      if (performance.now() - told > 80) {
+        tell(Math.min(done, total));
+        told = performance.now();
+      }
+    }
+    tell(total);
+  } finally {
+    lastProgress.delete(key);
+  }
+  return done === out.length ? out : out.slice(0, done);
+}
+
 export function loadBytes(src: FileSource): Promise<Uint8Array> {
   const key = sourceKey(src);
   let p = cache.get(key);
   if (!p) {
-    p = src.external ? api.readExternal(src.path) : api.readFile(src.path, src.rev);
+    p = src.rev ? api.readFile(src.path, src.rev) : streamBytes(src);
     cache.set(key, p);
     p.catch(() => cache.delete(key));
     while (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value!);

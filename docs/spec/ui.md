@@ -420,6 +420,10 @@ on either, a picture of paragraphs of a Word document, or a table of spreadsheet
 - Document tabs show a version badge when not on the latest version. Files come from this
   pane's **Open**; external files are allowed and marked.
 - Empty state: "No document open", pointing to **Open**.
+- **Loading**: the file's name and a bar. A large file (4 MB or more) fills the bar with how much
+  has arrived ("45% · 105 MB of 234 MB"), streamed from disk, or from OneDrive for a file kept
+  online only; then "Opening…" with a moving bar while the viewer opens it. The bar appears after a
+  moment, so quick files don't flash it, and a load that takes over four seconds says why.
 - Notes and flowcharts opened with this pane's **Open** show read-only here: links, hover cards and
   **Cite lines** / **Cite flowchart** work, nothing can be edited, and **Edit** opens them on
   the left.

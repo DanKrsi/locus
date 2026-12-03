@@ -498,6 +498,18 @@ svg.ico { width: 16px; height: 16px; flex: none; }
   padding: 24px;
 }
 .empty h3 { margin: 0; color: var(--text); font-weight: 600; }
+/* Loading a document: a bar that fills as a large file is read, and moves while it is opened. It
+   appears after a moment, so files that open at once don't flash it. */
+.loading .load-bar { width: min(320px, 70%); height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; opacity: 0; animation: load-show 0.2s ease 0.3s forwards; }
+.loading .load-fill { height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width 0.15s linear; }
+.loading .load-bar.indeterminate .load-fill { width: 35%; animation: load-slide 1.2s ease-in-out infinite; }
+.loading .load-amount { font-size: 12px; font-variant-numeric: tabular-nums; }
+.loading .load-why { font-size: 12px; max-width: 360px; }
+.pdf-scroll > .loading { height: 100%; }
+.pdf-scroll > .loading + .pdf-pages { display: none; }
+@keyframes load-show { to { opacity: 1; } }
+@keyframes load-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+:root[data-motion="reduced"] .loading .load-bar.indeterminate .load-fill { animation: none; width: 100%; opacity: 0.45; }
 
 .pdf-scroll { flex: 1; overflow: auto; background: var(--viewer-bg); }
 .pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px; }

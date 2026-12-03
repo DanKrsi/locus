@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import type { Rect } from '../../core/link';
 import { Icon } from '../icons';
+import { Loading } from '../Loading';
 import { CiteButton } from './CiteButton';
 import { openPdf, pdfjs, textInRect } from './pdf';
 import { centred, glide, isGliding, pulse, settled, showTravel } from './travel';
@@ -16,7 +17,7 @@ const GAP = 14;
 const PAD = 16;
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
-export function PdfViewer({ data, reveal, onCite, handle, marks, onMark, onPlace, children }: ViewerProps) {
+export function PdfViewer({ data, path, reveal, onCite, handle, marks, onMark, onPlace, children }: ViewerProps) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sizes, setSizes] = useState<Size[]>([]);
@@ -376,6 +377,7 @@ export function PdfViewer({ data, reveal, onCite, handle, marks, onMark, onPlace
         />
       </div>
       <div className="pdf-scroll" ref={scrollRef} onScroll={onScroll}>
+        {!doc && <Loading name={path.split(/[\\/]/).pop() || 'the PDF'} opening />}
         <div className="pdf-pages">
           {doc &&
             sizes.map((s, i) => (

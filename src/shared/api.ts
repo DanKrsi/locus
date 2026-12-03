@@ -232,6 +232,8 @@ export interface Api {
   setSettings(patch: Partial<Settings>): Promise<Settings>;
   pickExternalFiles(): Promise<string[]>;
   readExternal(absPath: string): Promise<Uint8Array>;
+  /** The token locus-file: URLs need (documents are streamed to the window through them). */
+  fileToken(): Promise<string>;
   openExternally(path: string): Promise<void>;
   setTitleBarColors(bg: string, fg: string): Promise<void>;
   /** Moves a file or folder and rewrites every link to it. Returns the notes that changed. */
@@ -309,7 +311,7 @@ export const API_METHODS: (keyof Api)[] = [
   'terminalStart', 'terminalWrite', 'terminalResize', 'terminalStop', 'terminalState',
   'chatState', 'chatSend', 'chatAnswer', 'chatInterrupt', 'chatNew',
   'head', 'versions', 'changesSince', 'uncommitted', 'saveVersion', 'ensureVersion', 'diffHunks',
-  'getSettings', 'setSettings', 'pickExternalFiles', 'readExternal', 'openExternally', 'setTitleBarColors',
+  'getSettings', 'setSettings', 'pickExternalFiles', 'readExternal', 'fileToken', 'openExternally', 'setTitleBarColors',
   'renameFile', 'restoreVersion', 'undoRestore', 'findMoved', 'citations', 'versionChanges', 'updateLinks', 'undoLinkUpdate', 'ensureNoteId', 'findNoteById',
   'exportNotePage', 'planExport', 'writeExport', 'exportPackage', 'importPackage', 'openDemo', 'createDemo', 'sharingStatus', 'sync', 'conflictSides', 'resolveConflict', 'finishSync', 'abortSync',
   'githubSignInStart', 'githubSignInWait', 'githubSignOut', 'githubShare', 'githubInvite', 'githubPeople', 'githubRepos',

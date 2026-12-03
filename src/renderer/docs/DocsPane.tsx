@@ -19,6 +19,7 @@ import { FlowViewer, NoteViewer, type NoteCallbacks } from '../viewers/NoteViewe
 import { isCanvas } from '../../core/canvas';
 import { ContextMenu, type MenuState } from '../menus';
 import type { CiteMark, RevealRequest, ViewerHandle } from '../viewers/types';
+import { Loading } from '../Loading';
 
 interface Props {
   tabs: DocTab[];
@@ -334,7 +335,7 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
       </div>
     );
   } else if (!main.data || (tab.compare && !left.data)) {
-    body = <div className="empty">Loading {basename(tab.path)}…</div>;
+    body = <Loading name={basename(tab.path)} source={{ path: tab.path, external: tab.external, rev: tab.rev }} />;
   } else if (tab.compare && left.data) {
     const head = (
       <CompareBar

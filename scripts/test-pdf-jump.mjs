@@ -1,7 +1,7 @@
-// Long jumps in a PDF: a link from page 1 to page 400 glides there and lands on its place, even when
+// Large PDFs: long jumps, and loading. A link from page 1 to page 400 glides there and lands on its place, even when
 // the pages differ in size (a cover, landscape tables, A4 among letter) and the viewer only learns
 // their real sizes on the way. Several jumps, back and forth, each checked when it arrives and again
-// a little later.
+// a little later. A large file shows a progress bar that fills while it loads.
 //
 //   npm run build && node scripts/make-test-workspace.mjs && node scripts/test-pdf-jump.mjs
 import { _electron as electron } from 'playwright';
@@ -9,6 +9,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,7 +43,14 @@ const BOX = { x: 72, y: 300, w: 300, h: 60 };
 const JUMPS = [400, 37, 412, 2, 399, 210, 418];
 const link = (n) => `[jump ${n}](</jump/Long.pdf#page=${n}&viewrect=${BOX.x},${BOX.y},${BOX.w},${BOX.h}>)`;
 const notePath = join(workspace, 'notes', 'jump.md');
-await writeFile(notePath, `# Jumps\n\n[start](</jump/Long.pdf#page=1>)\n\n${[...new Set(JUMPS)].map(link).join('\n\n')}\n`);
+await writeFile(notePath, `# Jumps\n\n[start](</jump/Long.pdf#page=1>)\n\n${[...new Set(JUMPS)].map(link).join('\n\n')}\n\n[large file](</jump/Large.pdf#page=1>)\n`);
+// A large file (60 MB: a small PDF carrying a big attachment) shows how far it has got while it loads.
+{
+  const pdf = await PDFDocument.create();
+  pdf.addPage([595, 842]).drawText('Large', { x: 72, y: 700, size: 28 });
+  await pdf.attach(randomBytes(60 * 1024 * 1024), 'filler.bin', { mimeType: 'application/octet-stream' });
+  await writeFile(join(workspace, 'jump', 'Large.pdf'), await pdf.save({ useObjectStreams: false }));
+}
 const git = (...args) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8' }).trim();
 git('add', '-A');
 git('commit', '-q', '-m', 'Long PDF');
@@ -105,6 +113,20 @@ try {
     check(fine(soon), `jump to page ${n} lands on its box as it arrives (box on page ${soon.boxPage}, ${soon.off}px from the middle, middle shows page ${soon.atMid})`);
     check(fine(later) && later.input === String(n), `…and is still there a moment later (box on page ${later.boxPage}, ${later.off}px, toolbar ${later.input})`);
   }
+  // ---------- A large file loading ----------
+  await win.evaluate(() => {
+    window.__progress = [];
+    new MutationObserver(() => {
+      const bar = document.querySelector('[data-pane="docs"] .load-bar[aria-valuenow]');
+      if (bar) window.__progress.push(Number(bar.getAttribute('aria-valuenow')));
+    }).observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
+  await win.locator('.cm-ref', { hasText: 'large file' }).first().click();
+  await win.locator('[data-pane="docs"] .pdf-page canvas:visible').first().waitFor({ timeout: 30000 });
+  const seen = await win.evaluate(() => window.__progress);
+  check(seen.length > 0 && seen.every((v, i) => i === 0 || v >= seen[i - 1]), `a large file shows a progress bar that fills as it loads (${[...new Set(seen)].join(', ')}%)`);
+  check(await win.locator('[data-pane="docs"] .loading:visible').count() === 0, '…and it is gone once the PDF is shown');
+
   check(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {
   console.log('FAIL', e);

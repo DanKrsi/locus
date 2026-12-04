@@ -47,6 +47,8 @@ let workspace: WorkspaceInfo | null = null;
  * run's token, which only the app's own code asks for, so nothing a note shows can read files.
  */
 const FILE_TOKEN = randomUUID();
+/** Size and time written: whether a file read before is still the same without reading it again. */
+const stampOf = (st: { size: number; mtimeMs: number }) => `${st.size}:${st.mtimeMs}`;
 
 async function serveFile(req: Request): Promise<Response> {
   const u = new URL(req.url);
@@ -54,9 +56,17 @@ async function serveFile(req: Request): Promise<Response> {
   const path = u.searchParams.get('p') ?? '';
   try {
     const full = u.searchParams.get('ext') === '1' ? path : abs(path);
-    const { size } = await fs.stat(full);
+    const st = await fs.stat(full);
     const body = Readable.toWeb(createReadStream(full, { highWaterMark: 1 << 20 })) as unknown as ReadableStream;
-    return new Response(body, { headers: { 'content-type': 'application/octet-stream', 'content-length': String(size), 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-length' } });
+    return new Response(body, {
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-length': String(st.size),
+        'x-stamp': stampOf(st),
+        'access-control-allow-origin': '*',
+        'access-control-expose-headers': 'content-length, x-stamp',
+      },
+    });
   } catch (e) {
     return new Response(String((e as Error)?.message ?? e), { status: 404, headers: { 'access-control-allow-origin': '*' } });
   }
@@ -483,6 +493,9 @@ const api: Api = {
   },
   async fileToken() {
     return FILE_TOKEN;
+  },
+  async fileStamp(path, external) {
+    return fs.stat(external ? path : abs(path)).then(stampOf, () => null);
   },
   async openExternally(path) {
     const full = /^[A-Za-z]:[\\/]/.test(path) ? path : abs(path);

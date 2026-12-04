@@ -38,14 +38,19 @@ export function PdfViewer({ data, path, reveal, onCite, handle, marks, onMark, o
 
   useEffect(() => {
     let cancelled = false;
-    setDoc(null);
+    // The file changed on disk (or another version was picked) while it is open: the pages stay on
+    // screen until the new ones are ready, and the view comes back to the same spot on the same page.
+    const keep = doc ? placeNow() : null;
     setError(null);
     openPdf(data)
       .then(async (d) => {
         if (cancelled) return;
         const first = (await d.getPage(1)).getViewport({ scale: 1 });
+        const labels = await d.getPageLabels().catch(() => null);
+        if (cancelled) return;
+        if (keep) pendingScroll.current = { page: Math.min(keep.page, d.numPages), y: keep.y, until: Date.now() + 1500 };
         setSizes(Array.from({ length: d.numPages }, () => ({ w: first.width, h: first.height })));
-        setLabels(await d.getPageLabels().catch(() => null));
+        setLabels(labels);
         setDoc(d);
         // Every page is first laid out at page 1's size, and learns its own when drawn. A PDF whose
         // pages differ (a cover, a landscape table, scans) would then shift under a long jump, so
@@ -129,6 +134,15 @@ export function PdfViewer({ data, path, reveal, onCite, handle, marks, onMark, o
     if (y !== undefined && h) return centred(scrollRef.current?.clientHeight ?? 0, offs[idx] + y * s, offs[idx] + (y + h) * s);
     return offs[idx] + (y !== undefined ? Math.max(0, y * s - 60) : -8);
   };
+  /** The page at the top of the view and how far down it is, in the units links use (as targetTop reads them). */
+  function placeNow(): { page: number; y: number } | null {
+    const el = scrollRef.current;
+    const offs = offsetsRef.current;
+    if (!el || !offs.length || el.clientHeight === 0) return null;
+    let i = 0;
+    while (i + 1 < offs.length && offs[i + 1] <= el.scrollTop) i++;
+    return { page: i + 1, y: Math.max(0, (el.scrollTop - offs[i] + 60) / scaleRef.current) };
+  }
   const applyScroll = (p: number, y?: number, h?: number) => {
     const el = scrollRef.current;
     if (!el || !offsetsRef.current.length || el.clientHeight === 0) return;
@@ -186,8 +200,12 @@ export function PdfViewer({ data, path, reveal, onCite, handle, marks, onMark, o
     readySince.current = 0;
   }, [doc]);
 
+  // A link is followed once. The document reopening (changed on disk, another version) leaves the
+  // view where the reader has taken it since, not back at the last link.
+  const revealDone = useRef<typeof reveal>(undefined);
   useEffect(() => {
-    if (!reveal || !doc) return;
+    if (!reveal || !doc || reveal === revealDone.current) return;
+    revealDone.current = reveal;
     const { loc } = reveal;
     if (loc.page && reveal.follow) {
       // Keeping the sides of a comparison together: the same page and position, nothing marked.

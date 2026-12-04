@@ -1,11 +1,12 @@
 // Large PDFs: long jumps, and loading. A link from page 1 to page 400 glides there and lands on its place, even when
 // the pages differ in size (a cover, landscape tables, A4 among letter) and the viewer only learns
 // their real sizes on the way. Several jumps, back and forth, each checked when it arrives and again
-// a little later. A large file shows a progress bar that fills while it loads.
+// a little later. Coming back to the window, or the file changing on disk, keeps the reader's place.
+// A large file shows a progress bar that fills while it loads.
 //
 //   npm run build && node scripts/make-test-workspace.mjs && node scripts/test-pdf-jump.mjs
 import { _electron as electron } from 'playwright';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -113,6 +114,36 @@ try {
     check(fine(soon), `jump to page ${n} lands on its box as it arrives (box on page ${soon.boxPage}, ${soon.off}px from the middle, middle shows page ${soon.atMid})`);
     check(fine(later) && later.input === String(n), `…and is still there a moment later (box on page ${later.boxPage}, ${later.off}px, toolbar ${later.input})`);
   }
+
+  // ---------- Reading on after a link: the view stays put ----------
+  // Scrolled away from the last link (page 418), the window coming back to the front (which looks
+  // for changes on disk) leaves the view where it is: the PDF is not reloaded, nor sent back.
+  const scrollEl = win.locator('[data-pane="docs"] .pdf-scroll:visible');
+  await scrollEl.evaluate((el) => (el.scrollTop = el.scrollTop * 0.4));
+  await win.waitForTimeout(600);
+  const spot = () =>
+    scrollEl.evaluate((el) => {
+      const v = el.getBoundingClientRect();
+      const pages = [...el.querySelectorAll('.pdf-page')];
+      const i = pages.findIndex((p) => p.getBoundingClientRect().bottom > v.top);
+      return { page: i + 1, into: Math.round(v.top - pages[i].getBoundingClientRect().top) };
+    });
+  await scrollEl.evaluate((el) => (window.__viewer = el));
+  const readingAt = await spot();
+  for (let i = 0; i < 2; i++) {
+    await win.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await win.waitForTimeout(1500);
+  }
+  const afterFocus = await spot();
+  const sameViewer = await scrollEl.evaluate((el) => el === window.__viewer);
+  check(sameViewer && afterFocus.page === readingAt.page && Math.abs(afterFocus.into - readingAt.into) <= 2, `coming back to the window leaves the view where it was (page ${readingAt.page} → ${afterFocus.page}, the same viewer: ${sameViewer})`);
+  // The file really changing on disk reopens it, on the same page.
+  await utimes(join(workspace, 'jump', 'Long.pdf'), new Date(), new Date());
+  await win.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await win.waitForTimeout(3000);
+  const afterChange = await spot();
+  check(afterChange.page === readingAt.page && Math.abs(afterChange.into - readingAt.into) <= 30, `a change on disk reopens the PDF on the same page (page ${readingAt.page} → ${afterChange.page}, ${readingAt.into} → ${afterChange.into}px into it)`);
+
   // ---------- A large file loading ----------
   await win.evaluate(() => {
     window.__progress = [];

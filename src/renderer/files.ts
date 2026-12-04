@@ -13,6 +13,10 @@ export const sourceKey = (s: FileSource) => `${s.external ? 'ext:' : ''}${s.path
 
 const cache = new Map<string, Promise<Uint8Array>>();
 const MAX_ENTRIES = 24;
+/** Each working-copy file's size and time written when it was read. */
+const stamps = new Map<string, string>();
+/** Working-copy reads to look at again before they are used (something changed on disk). */
+const stale = new Set<string>();
 
 export type LoadProgress = { key: string; done: number; total: number };
 const progressListeners = new Set<(p: LoadProgress) => void>();
@@ -41,9 +45,11 @@ async function streamBytes(src: FileSource): Promise<Uint8Array> {
   });
   const res = await fetch(`locus-file://file/?${new URLSearchParams({ p: src.path, ext: src.external ? '1' : '0', t })}`);
   if (!res.ok) throw new Error(await res.text());
+  const key = sourceKey(src);
+  const stamp = res.headers.get('x-stamp');
+  if (stamp) stamps.set(key, stamp);
   const total = Number(res.headers.get('content-length')) || 0;
   if (!res.body || total < REPORT_FROM) return new Uint8Array(await res.arrayBuffer());
-  const key = sourceKey(src);
   const tell = (done: number) => {
     const p = { key, done, total };
     lastProgress.set(key, p);
@@ -80,12 +86,34 @@ async function streamBytes(src: FileSource): Promise<Uint8Array> {
 
 export function loadBytes(src: FileSource): Promise<Uint8Array> {
   const key = sourceKey(src);
-  let p = cache.get(key);
-  if (!p) {
-    p = src.rev ? api.readFile(src.path, src.rev) : streamBytes(src);
-    cache.set(key, p);
-    p.catch(() => cache.delete(key));
-    while (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value!);
+  const p = cache.get(key);
+  if (p && stale.has(key)) {
+    // Something changed on disk, maybe not this file: look before reading it again. A file that is
+    // the same keeps the very bytes it had, so its viewer stays as it is (a PDF isn't reopened).
+    stale.delete(key);
+    const was = stamps.get(key);
+    if (!was) return read(src, key);
+    const checked = api.fileStamp(src.path, !!src.external).then(
+      (now) => (now === was ? p : read(src, key)),
+      () => read(src, key),
+    );
+    cache.set(key, checked);
+    return checked;
+  }
+  return p ?? read(src, key);
+}
+
+function read(src: FileSource, key: string): Promise<Uint8Array> {
+  stale.delete(key);
+  stamps.delete(key);
+  const p = src.rev ? api.readFile(src.path, src.rev) : streamBytes(src);
+  cache.set(key, p);
+  p.catch(() => cache.get(key) === p && cache.delete(key));
+  while (cache.size > MAX_ENTRIES) {
+    const old = cache.keys().next().value!;
+    cache.delete(old);
+    stamps.delete(old);
+    stale.delete(old);
   }
   return p;
 }
@@ -99,7 +127,7 @@ export function onInvalidate(fn: () => void) {
 
 /** Forget cached working-copy reads (after files change on disk). Past versions never change. */
 export function invalidateLatest() {
-  for (const key of [...cache.keys()]) if (key.endsWith('@latest')) cache.delete(key);
+  for (const key of [...cache.keys()]) if (key.endsWith('@latest')) stale.add(key);
   for (const fn of forgetting) fn();
 }
 

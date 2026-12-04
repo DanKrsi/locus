@@ -169,16 +169,19 @@ function useBytes(path: string, external: boolean, rev?: string, enabled = true,
   const [error, setError] = useState<string | null>(null);
   // A past version never changes; only the file as it is now is read again.
   const key = rev ? 0 : diskKey;
-  const first = useRef(true);
+  // Which file the bytes on screen are from. Reading the same file again after a change on disk
+  // keeps what is on screen until the new bytes arrive (the viewer is not rebuilt, so it stays
+  // where the reader is); only another file or version starts from "Loading".
+  const shown = useRef('');
+  const which = `${external ? 'ext' : ''}|${path}|${rev ?? ''}`;
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    // Reading again after a change on disk keeps what is on screen until the new bytes arrive.
-    if (first.current) {
+    if (shown.current !== which) {
+      shown.current = which;
       setData(null);
       setError(null);
     }
-    first.current = false;
     loadBytes({ path, external, rev })
       .then((d) => !cancelled && setData(d))
       .catch((e) => !cancelled && setError(String(e?.message ?? e)));
@@ -186,9 +189,6 @@ function useBytes(path: string, external: boolean, rev?: string, enabled = true,
       cancelled = true;
     };
   }, [path, rev, external, enabled, key]);
-  useEffect(() => {
-    first.current = true;
-  }, [path, rev, external]);
   return { data, error };
 }
 

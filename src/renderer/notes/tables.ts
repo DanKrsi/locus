@@ -86,30 +86,49 @@ interface Table {
   rows: Cell[][];
   sep: string[];
   cols: number;
+  /** What comes before the table on each line: "> " for a table inside a quote, spaces in a list. */
+  prefix: string;
 }
+
+/** The quote marks and indentation a line inside a quote or list starts with. */
+const LEAD = /^[ \t]*(?:>[ \t]?)*/;
 
 function readTable(state: EditorState, pos: number): Table | null {
   const tree = ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state);
-  for (let n: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(pos, 1); n; n = n.parent) {
-    if (n.name !== 'Table') continue;
-    const from = state.doc.lineAt(n.from).from;
-    const to = state.doc.lineAt(n.to).to;
-    const lines = [];
-    for (let p = from; p <= to; ) {
-      const line = state.doc.lineAt(p);
-      lines.push(line);
-      p = line.to + 1;
-    }
-    const header = splitRow(lines[0].text, lines[0].from);
-    const sep = lines[1] ? splitRow(lines[1].text, 0).map((c) => c.text) : [];
-    const rows = [header, ...lines.slice(2).map((l) => splitRow(l.text, l.from))];
-    return { from, to, rows, sep, cols: header.length };
+  // The table starting on pos's line. Inside a quote it starts after the "> ", not at the line's start.
+  const first = state.doc.lineAt(pos);
+  let node: { from: number; to: number } | null = null;
+  for (let n: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(pos, 1); n && !node; n = n.parent) if (n.name === 'Table') node = n;
+  if (!node)
+    tree.iterate({
+      from: first.from,
+      to: first.to,
+      enter: (n) => {
+        if (node) return false;
+        if (n.name === 'Table' && n.from >= first.from && n.from <= first.to) node = { from: n.from, to: n.to };
+      },
+    });
+  if (!node) return null;
+  const from = state.doc.lineAt(node.from).from;
+  const to = state.doc.lineAt(node.to).to;
+  const lines = [];
+  for (let p = from; p <= to; ) {
+    const line = state.doc.lineAt(p);
+    lines.push(line);
+    p = line.to + 1;
   }
-  return null;
+  const split = (l: { text: string; from: number }) => {
+    const lead = l.text.match(LEAD)![0].length;
+    return splitRow(l.text.slice(lead), l.from + lead);
+  };
+  const header = split(lines[0]);
+  const sep = lines[1] ? split(lines[1]).map((c) => c.text) : [];
+  const rows = [header, ...lines.slice(2).map(split)];
+  return { from, to, rows, sep, cols: header.length, prefix: lines[0].text.match(LEAD)![0] };
 }
 
-function formatTable(rows: string[][], sep: string[]): string {
-  const line = (cells: string[]) => '| ' + cells.join(' | ') + ' |';
+function formatTable(rows: string[][], sep: string[], prefix = ''): string {
+  const line = (cells: string[]) => prefix + '| ' + cells.join(' | ') + ' |';
   return [line(rows[0]), line(sep), ...rows.slice(1).map(line)].join('\n');
 }
 
@@ -179,6 +198,8 @@ class TableWidget extends WidgetType {
     wrap.append(table, tableTools(view, wrap, opts));
     const t = readTable(view.state, this.from);
     if (!t) return wrap;
+    // A table inside a quote keeps the quote's bar.
+    if (t.prefix.includes('>')) wrap.classList.add('in-quote');
     const align = alignments(t.sep);
     t.rows.forEach((cells, r) => {
       const tr = document.createElement('tr');
@@ -440,7 +461,7 @@ function changeTable(view: EditorView, wrap: HTMLElement, opts: NoteEditorOption
   }
   if (next) ({ row, col } = next);
   pendingFocus = { view, from: t.from, row, col };
-  dispatchThenFocus(view, { changes: { from: t.from, to: t.to, insert: formatTable(rows, sep) }, userEvent: 'input.table' });
+  dispatchThenFocus(view, { changes: { from: t.from, to: t.to, insert: formatTable(rows, sep, t.prefix) }, userEvent: 'input.table' });
 }
 
 const TOOLS: [TableOp, string, string][] = [

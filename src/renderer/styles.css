@@ -681,6 +681,7 @@ svg.ico { width: 16px; height: 16px; flex: none; }
 
 /* Tables rendered in notes */
 .cm-md-table { padding: 6px 0 10px; cursor: text; overflow-x: auto; }
+.cm-md-table.in-quote { border-left: 3px solid var(--border-strong); padding-left: 14px; }
 .cm-md-table table { border-collapse: collapse; font-size: 0.94em; line-height: 1.5; }
 .cm-md-table th, .cm-md-table td { border: 1px solid var(--border-strong); padding: 5px 12px; vertical-align: top; }
 .cm-md-table th { background: var(--panel-2); font-weight: 600; text-align: left; }

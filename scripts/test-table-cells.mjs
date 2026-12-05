@@ -1,5 +1,6 @@
 // Editing a cell of a populated table: the cell keeps its width, long text wraps inside it, and the
-// table never grows past the note.
+// table never grows past the note. A table inside a quote is drawn, keeps the quote's bar, and stays
+// inside the quote when it is edited.
 //
 //   npm run build && node scripts/make-test-workspace.mjs && node scripts/test-table-cells.mjs
 import { _electron as electron } from 'playwright';
@@ -109,6 +110,43 @@ try {
   await win.waitForTimeout(500);
   const saved = await readFile(join(workspace, 'notes', `${note}.md`), 'utf8');
   check(saved === text, 'undoing the typing and leaving each cell leaves the note as it was');
+
+  // ---------- A table inside a quote ----------
+  const quotedPath = join(workspace, 'notes', 'quoted-table.md');
+  await writeFile(quotedPath, '# Quoted\n\n> **Book:** one line\n> **Links** the next\n\n> | Item | Status |\n> |---|---|\n> | I.1 Professionalism | ◐ started |\n> | I.4 Value | ✅ |\n\nAfter.\n');
+  await win.keyboard.press('Control+O');
+  await win.getByPlaceholder('Find a file by name').fill('quoted-table');
+  await win.locator('.tree-row', { hasText: 'quoted-table.md' }).first().waitFor();
+  await win.keyboard.press('Enter');
+  const qt = win.locator('[data-pane="notes"] .cm-md-table:visible');
+  await qt.waitFor({ timeout: 10000 });
+  await win.waitForTimeout(500);
+  const shown = await qt.evaluate((w) => ({ rows: [...w.querySelectorAll('tr')].map((tr) => [...tr.cells].map((c) => c.textContent.trim())), quote: w.classList.contains('in-quote') }));
+  await win.screenshot({ path: join(out, 'quoted-table.png') });
+  check(
+    JSON.stringify(shown.rows) === JSON.stringify([['Item', 'Status'], ['I.1 Professionalism', '◐ started'], ['I.4 Value', '✅']]),
+    `a table inside a quote is drawn, cell by cell (${JSON.stringify(shown.rows)})`,
+  );
+  check(shown.quote, '…with the quote’s bar beside it');
+  // Edit a cell, then add a row: the table stays inside the quote.
+  const cell = qt.locator('[data-row="1"][data-col="1"]');
+  const cb = await cell.boundingBox();
+  await win.mouse.click(cb.x + cb.width - 6, cb.y + 6);
+  await qt.locator('.editing-cell .cm-content').waitFor({ timeout: 5000 });
+  await win.keyboard.press('Control+A');
+  await win.keyboard.type('done');
+  await qt.locator('.cm-table-tools button[data-op="rowBelow"]').click();
+  await win.waitForTimeout(300);
+  await win.keyboard.press('Escape');
+  await win.keyboard.press('Control+S');
+  await win.waitForTimeout(600);
+  const quotedNow = await readFile(quotedPath, 'utf8');
+  const tableLines = quotedNow.split('\n').filter((l) => l.includes('|'));
+  check(
+    tableLines.length === 5 && tableLines.every((l) => l.startsWith('> |')) && /> \| I\.1 Professionalism \| done \|/.test(quotedNow),
+    `editing it and adding a row keeps every line inside the quote (${JSON.stringify(tableLines)})`,
+  );
+  await rm(quotedPath, { force: true });
 } catch (e) {
   check(false, String(e).split('\n')[0]);
   await win.screenshot({ path: join(out, 'error.png') }).catch(() => undefined);

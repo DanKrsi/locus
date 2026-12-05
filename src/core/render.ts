@@ -62,6 +62,11 @@ export function renderMarkdown(md: string, opts: RenderOptions): string {
     for (const child of kids(node)) {
       if (child.to <= from || child.from >= to) continue;
       if (child.from > pos) out += text(pos, child.from);
+      if (child.name === 'QuoteMark') {
+        // The ">" starting a quote's later lines is not part of what the quote says (nor its space).
+        pos = md[child.to] === ' ' ? child.to + 1 : child.to;
+        continue;
+      }
       out += renderInline(child);
       pos = child.to;
     }
@@ -201,8 +206,9 @@ export function renderMarkdown(md: string, opts: RenderOptions): string {
       case 'FencedCode':
       case 'CodeBlock': {
         const info = kids(node).find((c) => c.name === 'CodeInfo');
-        const body = kids(node).find((c) => c.name === 'CodeText');
-        const code = body ? text(body.from, body.to) : text(node.from, node.to);
+        // Inside a quote each line is its own piece of code text, with the quote's ">" between.
+        const body = kids(node).filter((c) => c.name === 'CodeText');
+        const code = body.length ? body.map((b) => text(b.from, b.to)).join('') : text(node.from, node.to);
         const lang = info ? ` class="language-${escapeHtml(md.slice(info.from, info.to))}"` : '';
         return `<pre><code${lang}>${code}</code></pre>`;
       }

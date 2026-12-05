@@ -66,3 +66,12 @@ test('raw HTML in a note is dropped, not passed through', () => {
   assert.equal(html('a <b>bold</b> tag'), '<p>a &lt;b&gt;bold&lt;/b&gt; tag</p>');
   assert.equal(html('[x](javascript:alert(1))'), '<p><a href="F:javascript:alert(1)">x</a></p>');
 });
+
+test("a quote's later lines don't show their \">\"", () => {
+  assert.equal(html('> **Book:** one line\n> **Links** the next\n'), '<blockquote><p><strong>Book:</strong> one line\n<strong>Links</strong> the next</p></blockquote>');
+  assert.equal(html('> one *two\n> three* four\n'), '<blockquote><p>one <em>two\nthree</em> four</p></blockquote>');
+  assert.ok(!html('- item\n  > quote\n  > more\n').includes('&gt;'));
+  const code = html('> ```js\n> let a = 1;\n> let b = 2;\n> ```\n');
+  assert.ok(!code.includes('&gt;'), code);
+  assert.ok(code.includes('let a = 1;\nlet b = 2;'), code);
+});

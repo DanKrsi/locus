@@ -37,6 +37,7 @@ img { max-width: 100%; height: auto; border-radius: 6px; }
 table { border-collapse: collapse; margin: 0.9em 0; font-size: 0.95em; }
 th, td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
 th { background: var(--accent-soft); font-weight: 600; }
+a.embed-link, a.embed-link:hover { text-decoration: none; font-weight: normal; color: inherit; }
 .embed { display: inline-block; max-width: 100%; vertical-align: top; }
 .embed img { display: block; border: 1px solid var(--border); background: #fff; }
 .embed table.embed-table { margin: 0; }

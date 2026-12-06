@@ -667,9 +667,10 @@ const api: Api = {
       missing: plan.files.filter((f) => f.missing).length,
       bytes: plan.bytes,
       tooBig: plan.tooBig,
+      notePaths: plan.notes.map((n) => n.path),
     };
   },
-  async writeExport(notePath, markdown, scope, dest) {
+  async writeExport(notePath, markdown, scope, dest, embeds) {
     const w = ws();
     const name = `${basename(notePath).replace(/\.md$/i, '')} (Locus)`;
     if (!dest) {
@@ -686,7 +687,7 @@ const api: Api = {
     const ctx = { root: w.root, notePath, markdown, scope };
     const plan = await planExport(ctx);
     if (plan.tooBig) throw new Error(`That would come to ${Math.round(plan.bytes / 1e6)} MB; the limit is ${Math.round(LIMITS.bytes / 1e6)} MB.`);
-    return writeExport(ctx, plan, dest, await viewerBundle(), w.name);
+    return writeExport(ctx, plan, dest, await viewerBundle(), w.name, embeds);
   },
   async exportPackage(file) {
     const w = ws();

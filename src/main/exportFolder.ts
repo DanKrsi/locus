@@ -126,12 +126,13 @@ export async function planExport(ctx: PlanContext): Promise<ExportPlan> {
 }
 
 /** The note as the viewer shows it: links carry what they point at, pictures travel inside. */
-function noteHtml(note: PlanNote, plan: ExportPlan, images: Map<string, string>): string {
+function noteHtml(note: PlanNote, plan: ExportPlan, images: Map<string, string>, embeds: Record<string, string> = {}): string {
   const has = new Set(plan.files.filter((f) => !f.missing).map((f) => key(f.path, f.rev)));
   const noteSet = new Set(plan.notes.map((n) => n.path));
   return renderMarkdown(note.markdown, {
     headingId: slugify,
     img: (dest) => images.get(dest) ?? null,
+    embed: (dest) => (Object.prototype.hasOwnProperty.call(embeds, dest) ? embeds[dest] : null),
     href: (dest) => {
       const ref = parseDestination(dest);
       if (!ref) return null;
@@ -201,9 +202,17 @@ export interface ExportResult {
 
 /**
  * Writes the folder. `viewerJs` is the viewer bundle that ships inside Locus; `dest` is a folder
- * that does not exist yet.
+ * that does not exist yet. `embeds` holds, for each note, the views the app drew (a highlighted
+ * area of a PDF page, a slide, cells), by link destination.
  */
-export async function writeExport(ctx: PlanContext, plan: ExportPlan, dest: string, viewerJs: string, workspaceName: string): Promise<ExportResult> {
+export async function writeExport(
+  ctx: PlanContext,
+  plan: ExportPlan,
+  dest: string,
+  viewerJs: string,
+  workspaceName: string,
+  embeds: Record<string, Record<string, string>> = {},
+): Promise<ExportResult> {
   const viewerDir = join(dest, VIEWER_DIR);
   await fs.mkdir(viewerDir, { recursive: true });
   const failed: string[] = [];
@@ -230,7 +239,7 @@ export async function writeExport(ctx: PlanContext, plan: ExportPlan, dest: stri
   // 2. The notes, rendered as the viewer shows them.
   const notes: Record<string, { path: string; title: string; html: string }> = {};
   for (const note of plan.notes) {
-    notes[note.path] = { path: note.path, title: note.title, html: noteHtml(note, plan, await imagesOf(note, ctx.root)) };
+    notes[note.path] = { path: note.path, title: note.title, html: noteHtml(note, plan, await imagesOf(note, ctx.root), embeds[note.path]) };
   }
   const data = {
     workspace: workspaceName,

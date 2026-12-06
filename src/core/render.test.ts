@@ -75,3 +75,13 @@ test("a quote's later lines don't show their \">\"", () => {
   assert.ok(!code.includes('&gt;'), code);
   assert.ok(code.includes('let a = 1;\nlet b = 2;'), code);
 });
+
+test('a view of a highlighted area opens the place it shows, drawn or not', () => {
+  const md = '![Book p59](</Book.pdf#page=59&viewrect=72,166,509,228>)';
+  const attrs = { ...opts, linkAttrs: () => 'data-path="/Book.pdf"' };
+  // Drawn by the app: the picture is the link.
+  const drawn = renderMarkdown(md, { ...attrs, embed: () => '<span class="embed"><img src="data:x"></span>' });
+  assert.equal(drawn, '<p><a href="F:/Book.pdf#page=59&amp;viewrect=72,166,509,228" class="embed-link" data-path="/Book.pdf"><span class="embed"><img src="data:x"></span></a></p>');
+  // Not drawn: its name is the link, and it still carries where it goes.
+  assert.equal(renderMarkdown(md, attrs), '<p><a href="F:/Book.pdf#page=59&amp;viewrect=72,166,509,228" data-path="/Book.pdf">Book p59</a></p>');
+});

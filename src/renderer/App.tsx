@@ -1420,9 +1420,19 @@ export function App() {
     const e = exporting;
     setExporting(null);
     if (!e) return;
-    showToast('Putting the folder together…');
     try {
-      const done = await api.writeExport(e.notePath, e.markdown, scope);
+      const done = await runBusy('Putting the folder together…', async (count) => {
+        // The highlighted areas, slides and cells the notes show: only the app can draw them.
+        const { notePaths } = await api.planExport(e.notePath, e.markdown, scope);
+        const embeds: Record<string, Record<string, string>> = {};
+        for (const [i, path] of notePaths.entries()) {
+          count(`Drawing the views in note ${i + 1} of ${notePaths.length}: ${basename(path)}`);
+          const text = path === e.notePath ? e.markdown : await api.readText(path).catch(() => '');
+          if (text) embeds[path] = await embedsFor(path, text);
+        }
+        count('Choose where the folder goes; Locus then copies the files the notes cite into it');
+        return api.writeExport(e.notePath, e.markdown, scope, undefined, embeds);
+      });
       if (!done) return;
       const failed = done.failed.length ? ` ${done.failed.length} file${done.failed.length === 1 ? '' : 's'} could not be copied.` : '';
       setNotice({

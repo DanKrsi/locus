@@ -113,11 +113,14 @@ export function renderMarkdown(md: string, opts: RenderOptions): string {
         if (!p) return text(node.from, node.to);
         const ref = parseDestination(p.dest);
         if (ref && isEmbed(ref, true)) {
-          const html = opts.embed?.(p.dest);
-          if (html) return html;
-          const label = escapeHtml(md.slice(p.labelFrom, p.labelTo) || basename(ref.path));
+          // The view (or, when it can't be drawn, its name) opens the place it shows, like any link.
           const href = opts.href(p.dest, p.title);
-          return href ? `<a href="${escapeHtml(href)}">${label}</a>` : label;
+          const attrs = opts.linkAttrs?.(p.dest) ?? '';
+          const link = (inner: string, cls?: string) =>
+            href ? `<a href="${escapeHtml(href)}"${cls ? ` class="${cls}"` : ''}${attrs ? ' ' + attrs : ''}>${inner}</a>` : inner;
+          const html = opts.embed?.(p.dest);
+          if (html) return link(html, 'embed-link');
+          return link(escapeHtml(md.slice(p.labelFrom, p.labelTo) || basename(ref.path)));
         }
         const src = opts.img(p.dest);
         if (!src) return '';

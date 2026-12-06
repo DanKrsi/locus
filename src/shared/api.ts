@@ -46,6 +46,8 @@ export interface ExportSummary {
   missing: number;
   bytes: number;
   tooBig: boolean;
+  /** The notes it carries, so the app can draw the views each one shows. */
+  notePaths: string[];
 }
 
 export interface ExportDone {
@@ -274,8 +276,11 @@ export interface Api {
   exportNotePage(notePath: string, markdown: string, kind: 'html' | 'pdf', file?: string, embeds?: Record<string, string>): Promise<string | null>;
   /** What an export for someone without Locus would hold. */
   planExport(notePath: string, markdown: string, scope: 'linked' | 'workspace'): Promise<ExportSummary>;
-  /** Writes that export into a new folder, asking where unless `dest` is given. */
-  writeExport(notePath: string, markdown: string, scope: 'linked' | 'workspace', dest?: string): Promise<ExportDone | null>;
+  /**
+   * Writes that export into a new folder, asking where unless `dest` is given. `embeds`: for each
+   * note, the HTML of each embedded view (by link address), drawn by the app.
+   */
+  writeExport(notePath: string, markdown: string, scope: 'linked' | 'workspace', dest?: string, embeds?: Record<string, Record<string, string>>): Promise<ExportDone | null>;
   /** Saves the workspace with its history as one file. Asks where when `file` is omitted. */
   exportPackage(file?: string): Promise<string | null>;
   /** Unpacks a package into a new folder and opens it. Asks for missing paths. */

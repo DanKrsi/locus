@@ -824,7 +824,8 @@ const api: Api = {
     clipboard.writeText(text);
   },
   async showInFolder(path) {
-    shell.showItemInFolder(/^[A-Za-z]:[\/]/.test(path) ? path : abs(path));
+    // A full path (C:\…, C:/…, \\server\…: an exported file) is shown as it is; "/…" is in the workspace.
+    shell.showItemInFolder(/^([A-Za-z]:[\\/]|\\\\)/.test(path) ? path : abs(path));
   },
   async trashFile(path) {
     ours(path);

@@ -1,9 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, utimes, writeFile, access } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, utimes, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { commitAll, head, init } from './git';
+
+test('a file whose path runs past 260 characters is saved', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'locus-long-'));
+  try {
+    await init(dir);
+    const name = 'Appendix A - Commentary and Sample Case Studies for Engineering Law Courses and Examination Programs';
+    const folder = join(dir, 'Law for Professional Engineers Canadian and Global Insights', name);
+    await mkdir(folder, { recursive: true });
+    const file = join(folder, `${name}.pdf`);
+    assert.ok(file.length > 260, `the path is long (${file.length})`);
+    await writeFile(file, 'pdf\n');
+    assert.ok(await commitAll(dir, 'long'), 'the version is saved');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('a lock left by a save that was cut short is cleared; one in use is explained', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'locus-lock-'));

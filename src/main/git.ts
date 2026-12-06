@@ -36,7 +36,9 @@ async function git(cwd: string, args: string[], env?: Record<string, string>, re
   const lock = r.stderr.match(LOCK_HELD)?.[1];
   if (lock && !retried && (await clearStaleLock(lock))) return git(cwd, args, env, true);
   if (lock) throw new GitError('Another program is using this folder’s version history right now (git’s index.lock is in use), so nothing was saved. Try again in a moment.');
-  throw new GitError(`git ${args[0]} failed: ${r.stderr.trim()}`);
+  // What went wrong, without the warnings git prints along the way.
+  const why = r.stderr.split('\n').filter((l) => l.trim() && !/^warning:/i.test(l.trim())).join(' ').trim() || r.stderr.trim();
+  throw new GitError(`git ${args[0]} failed: ${why}`);
 }
 
 async function gitOk(cwd: string, args: string[]): Promise<boolean> {

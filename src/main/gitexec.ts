@@ -51,6 +51,10 @@ export async function exec(args: string[], cwd: string, opts?: Options & { encod
 export async function exec(args: string[], cwd: string, opts: Options & { encoding: 'buffer' }): Promise<GitResult<Buffer>>;
 export async function exec(args: string[], cwd: string, opts: Options & { encoding?: 'utf8' | 'buffer' } = {}): Promise<GitResult<string | Buffer>> {
   const d = await loadDugite();
+  // Windows: files whose path runs past 260 characters (deep folders, long PDF names) are saved like
+  // any other, and line-ending notices stay out of what a failure reports. Set for each command, so
+  // the repository's own settings are left alone.
+  if (process.platform === 'win32') args = ['-c', 'core.longpaths=true', '-c', 'core.safecrlf=false', ...args];
   const encoding = opts.encoding ?? 'utf8';
   if (d) {
     return d.exec(args, cwd, { env: opts.env, maxBuffer: opts.maxBuffer, encoding: encoding as 'buffer' }) as Promise<GitResult<string | Buffer>>;

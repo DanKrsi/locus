@@ -1,7 +1,7 @@
 {
   "name": "locus",
   "productName": "Locus",
-  "version": "0.6.32",
+  "version": "0.6.33",
   "description": "Write markdown notes that link to exact places in PDFs, code, spreadsheets and their versions.",
   "license": "MIT",
   "private": true,
@@ -37,7 +37,8 @@
     "fetch-release": "node scripts/fetch-release.mjs",
     "sample": "npm run build && npm run build:mcp && node scripts/make-sample.mjs",
     "test:claude": "npm run build && npm run build:plugin && node scripts/test-claude-setup.mjs",
-    "build:viewer": "vite build --config vite.viewer.config.ts"
+    "build:viewer": "vite build --config vite.viewer.config.ts",
+    "test:git": "esbuild src/main/git.test.ts --bundle --platform=node --format=esm --packages=external --outfile=test-output-git/git.test.mjs --log-level=warning && node --test test-output-git/git.test.mjs"
   },
   "dependencies": {
     "dugite": "^3.3.0",

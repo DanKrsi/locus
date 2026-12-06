@@ -82,6 +82,9 @@ interface Notice {
   actions?: { label: string; run(): void }[];
 }
 
+/** What went wrong in the main process, without Electron's wrapping. */
+const ipcError = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '\w+': (\w*Error: )?/, '');
+
 /** The links of a note with these destinations, once each, as a notice names them. */
 function noticeLinks(found: { dest: string; label: string; hint?: string }[], fallback: (dest: string) => string): NoticeLink[] {
   const seen = new Set<string>();
@@ -1109,6 +1112,7 @@ export function App() {
     const view = notes.current?.activeView();
     if (!view || notes.current?.activePath() !== notePath) return;
     const changes: { from: number; to: number; insert: string }[] = [];
+    let failed: unknown = null;
     for (const { link, path, kind } of await unrecorded(view, notePath)) {
       let ref = link.ref;
       if (kind === 'note') {
@@ -1116,12 +1120,20 @@ export function App() {
         if (!id) continue;
         ref = { ...ref, extra: withLinkNoteId(ref.extra, id) };
       } else {
-        const sha = await api.ensureVersion(path).catch(() => null);
-        if (!sha) continue;
+        const sha = await api.ensureVersion(path).catch((e) => {
+          failed = e;
+          return null;
+        });
+        if (!sha) {
+          // Every link waits on the same history: when one can't be saved, the rest can't either.
+          if (failed) break;
+          continue;
+        }
         ref = { ...ref, at: shortSha(sha) };
       }
       changes.push({ from: link.from, to: link.to, insert: formatReference(link.label, ref, link.title, link.image) });
     }
+    if (failed) setNotice({ text: 'Some links weren’t recorded: their files’ versions couldn’t be saved.', help: ipcError(failed), danger: true });
     if (!changes.length) return;
     view.dispatch({ changes });
     forgetStatuses();
@@ -1316,7 +1328,12 @@ export function App() {
 
   const doSaveVersion = async (name: string) => {
     setSaveName(null);
-    const sha = await api.saveVersion(name);
+    let sha: string | null;
+    try {
+      sha = await api.saveVersion(name);
+    } catch (e) {
+      return setNotice({ text: 'The version wasn’t saved.', help: ipcError(e), danger: true });
+    }
     if (!sha) return showToast(term(terminology, 'nothingToSave'));
     await refreshVersions();
     void refreshSharing(false);

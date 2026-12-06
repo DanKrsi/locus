@@ -11,10 +11,32 @@ const MAX_BUFFER = 1024 * 1024 * 1024;
 
 export class GitError extends Error {}
 
-async function git(cwd: string, args: string[], env?: Record<string, string>): Promise<string> {
-  const r = await exec(args, cwd, { env, maxBuffer: MAX_BUFFER });
-  if (r.exitCode !== 0) throw new GitError(`git ${args[0]} failed: ${r.stderr.trim()}`);
-  return r.stdout;
+/** Git commands this app has running; while any is, a lock file may be one of ours at work. */
+let running = 0;
+const STARTED = Date.now();
+const LOCK_HELD = /Unable to create '([^']+\.lock)': File exists/;
+
+/**
+ * Git leaves a lock file (index.lock) behind when a save is cut short: the app closed, the computer
+ * slept. Every later save then fails until it is gone. A lock is taken to be left over when none of
+ * our commands is running and it is older than this run of the app, or older than ten minutes.
+ */
+export async function clearStaleLock(lock: string): Promise<boolean> {
+  if (running > 0) return false;
+  const st = await fs.stat(lock).catch(() => null);
+  if (!st) return true;
+  if (st.mtimeMs > STARTED && Date.now() - st.mtimeMs < 10 * 60_000) return false;
+  return fs.rm(lock, { force: true }).then(() => true, () => false);
+}
+
+async function git(cwd: string, args: string[], env?: Record<string, string>, retried = false): Promise<string> {
+  running++;
+  const r = await exec(args, cwd, { env, maxBuffer: MAX_BUFFER }).finally(() => running--);
+  if (r.exitCode === 0) return r.stdout;
+  const lock = r.stderr.match(LOCK_HELD)?.[1];
+  if (lock && !retried && (await clearStaleLock(lock))) return git(cwd, args, env, true);
+  if (lock) throw new GitError('Another program is using this folder’s version history right now (git’s index.lock is in use), so nothing was saved. Try again in a moment.');
+  throw new GitError(`git ${args[0]} failed: ${r.stderr.trim()}`);
 }
 
 async function gitOk(cwd: string, args: string[]): Promise<boolean> {

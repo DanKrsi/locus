@@ -1,6 +1,6 @@
 // Version history through the git bundled with the app (dugite), so users never install git.
 import { exec } from './gitexec';
-import { promises as fs } from 'node:fs';
+import { createReadStream, promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FileChange, Version } from '../shared/api';
@@ -290,8 +290,41 @@ export async function uncommitted(dir: string): Promise<FileChange[]> {
   return changesSince(dir, 'HEAD');
 }
 
+/**
+ * Reads every byte of these files. A file OneDrive keeps online only is a placeholder that git
+ * can't map ("mmap failed"); reading it through makes OneDrive bring it down to this computer.
+ */
+async function bringDown(dir: string, files: string[]): Promise<void> {
+  for (const f of files) {
+    await new Promise<void>((resolve) => {
+      const s = createReadStream(join(dir, f), { highWaterMark: 1 << 20 });
+      s.on('data', () => undefined);
+      s.on('error', () => resolve());
+      s.on('end', () => resolve());
+    });
+  }
+}
+
+/** Stages these files (null: everything that changed), bringing down online-only files if git can't read them. */
+async function add(dir: string, files: string[] | null, env?: Record<string, string>): Promise<void> {
+  const args = files ? ['add', '--', ...files] : ['add', '-A'];
+  try {
+    await git(dir, args, env);
+  } catch (e) {
+    if (!/mmap failed/i.test(String((e as Error).message))) throw e;
+    const changed = files ?? (await git(dir, ['-c', 'core.quotepath=off', 'ls-files', '-z', '--others', '--modified', '--exclude-standard'])).split('\0').filter(Boolean);
+    await bringDown(dir, changed);
+    try {
+      await git(dir, args, env);
+    } catch (again) {
+      if (!/mmap failed/i.test(String((again as Error).message))) throw again;
+      throw new GitError('A file in this folder couldn’t be read, so nothing was saved. If OneDrive keeps some of its files online only, right-click the folder in File Explorer, choose “Always keep on this device”, and try again once they have downloaded.');
+    }
+  }
+}
+
 export async function commitAll(dir: string, message: string): Promise<string | null> {
-  await git(dir, ['add', '-A']);
+  await add(dir, null);
   const staged = await exec(['diff', '--cached', '--quiet'], dir);
   if (staged.exitCode === 0 && (await head(dir))) return null;
   await git(dir, ['commit', '--allow-empty', '-m', message]);
@@ -319,7 +352,7 @@ export async function autoVersion(dir: string, paths: string[], managed: boolean
   const current = await head(dir);
   const files = paths.map(gp);
   if (managed) {
-    await git(dir, ['add', '--', ...files]);
+    await add(dir, files);
     const staged = await exec(['diff', '--cached', '--quiet', '--', ...files], dir);
     if (staged.exitCode === 0 && current) return current;
     await git(dir, ['commit', '-m', message, '--', ...files]);
@@ -329,7 +362,7 @@ export async function autoVersion(dir: string, paths: string[], managed: boolean
   const env = { GIT_INDEX_FILE: join(gitDir, 'locus-index') };
   await fs.rm(env.GIT_INDEX_FILE, { force: true });
   if (current) await git(dir, ['read-tree', 'HEAD'], env);
-  await git(dir, ['add', '--', ...files], env);
+  await add(dir, files, env);
   const tree = (await git(dir, ['write-tree'], env)).trim();
   await fs.rm(env.GIT_INDEX_FILE, { force: true });
   const parents: string[] = [];

@@ -135,6 +135,11 @@ export function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const noticeRef = useRef(notice);
   noticeRef.current = notice;
+  /** A save running in the background (Record, Save version): shown with a moving bar until it ends. */
+  const [busy, setBusy] = useState<{ text: string; count?: string; closing?: boolean } | null>(null);
+  const busyRef = useRef(false);
+  /** Locus was asked to close during a save: it closes once the save is done. */
+  const closeAfter = useRef(false);
   /** Kind of link Cite inserts while viewing the latest version (older versions are always pinned). */
   const [citeMode, setCiteMode] = useState<CiteMode>(() => {
     try {
@@ -182,6 +187,37 @@ export function App() {
   const terminology = settings?.terminology ?? 'simple';
 
   const showToast = useCallback((text: string) => setToast({ text, id: Date.now() }), []);
+
+  /** Runs a save with the working banner up; one at a time. Undefined when another was running. */
+  const runBusy = async <T,>(text: string, work: (count: (c: string) => void) => Promise<T>): Promise<T | undefined> => {
+    if (busyRef.current) {
+      showToast('Another save is still running: wait for it to finish.');
+      return undefined;
+    }
+    busyRef.current = true;
+    setBusy({ text });
+    try {
+      return await work((count) => setBusy({ text, count }));
+    } finally {
+      busyRef.current = false;
+      setBusy(null);
+      // Asked to close meanwhile: the notes are saved first, with what the save just wrote in.
+      if (closeAfter.current) void Promise.resolve(notes.current?.saveAll()).finally(() => window.close());
+    }
+  };
+
+  // Closing during a save would cut it short (and leave git's lock behind): wait for it, then close.
+  useEffect(() => {
+    const onClose = (e: BeforeUnloadEvent) => {
+      if (!busyRef.current) return;
+      closeAfter.current = true;
+      setBusy((b) => b && { ...b, closing: true });
+      e.preventDefault();
+      e.returnValue = false;
+    };
+    window.addEventListener('beforeunload', onClose);
+    return () => window.removeEventListener('beforeunload', onClose);
+  }, []);
   /** The Claude setup dialog: 'first' when offered on its own, 'settings' when opened from Settings. */
   const [claudeDialog, setClaudeDialog] = useState<'first' | 'settings' | null>(null);
 
@@ -1063,7 +1099,7 @@ export function App() {
   const checkUnrecorded = async () => {
     const view = notes.current?.activeView();
     const notePath = notes.current?.activePath();
-    if (!view || !notePath || recordSeen.current.has(notePath) || noticeRef.current) return;
+    if (!view || !notePath || recordSeen.current.has(notePath) || noticeRef.current || busyRef.current) return;
     const found = await unrecorded(view, notePath);
     if (!found.length || notes.current?.activePath() !== notePath) return;
     recordSeen.current.add(notePath);
@@ -1111,35 +1147,48 @@ export function App() {
   const recordLinks = async (notePath: string) => {
     const view = notes.current?.activeView();
     if (!view || notes.current?.activePath() !== notePath) return;
-    const changes: { from: number; to: number; insert: string }[] = [];
+    const found = await unrecorded(view, notePath);
+    const files = [...new Set(found.map((f) => `${f.kind}\u0000${f.path}`))].map((k) => {
+      const [kind, path] = k.split('\u0000');
+      return { kind, path };
+    });
+    // Each file is saved once, however many links point into it; a large one takes a while.
+    const got = new Map<string, string>();
     let failed: unknown = null;
-    for (const { link, path, kind } of await unrecorded(view, notePath)) {
-      let ref = link.ref;
-      if (kind === 'note') {
-        const id = await api.ensureNoteId(path).catch(() => null);
-        if (!id) continue;
-        ref = { ...ref, extra: withLinkNoteId(ref.extra, id) };
-      } else {
-        const sha = await api.ensureVersion(path).catch((e) => {
-          failed = e;
-          return null;
-        });
-        if (!sha) {
-          // Every link waits on the same history: when one can't be saved, the rest can't either.
-          if (failed) break;
-          continue;
-        }
-        ref = { ...ref, at: shortSha(sha) };
+    await runBusy(`Recording ${found.length} link${found.length === 1 ? '' : 's'}…`, async (count) => {
+      for (const [i, { kind, path }] of files.entries()) {
+        count(`${i + 1} of ${files.length} file${files.length === 1 ? '' : 's'}: ${basename(path)}`);
+        const done =
+          kind === 'note'
+            ? await api.ensureNoteId(path).catch(() => null)
+            : await api.ensureVersion(path).catch((e) => {
+                failed = e;
+                return null;
+              });
+        // Every file waits on the same history: when one can't be saved, the rest can't either.
+        if (failed) break;
+        if (done) got.set(`${kind}\u0000${path}`, done);
       }
-      changes.push({ from: link.from, to: link.to, insert: formatReference(link.label, ref, link.title, link.image) });
-    }
-    if (failed) setNotice({ text: 'Some links weren’t recorded: their files’ versions couldn’t be saved.', help: ipcError(failed), danger: true });
-    if (!changes.length) return;
-    view.dispatch({ changes });
-    forgetStatuses();
-    notes.current?.refresh();
-    void refreshVersions();
-    showToast(`Recorded ${changes.length} link${changes.length === 1 ? '' : 's'}`);
+      if (failed) setNotice({ text: 'Some links weren’t recorded: their files’ versions couldn’t be saved.', help: ipcError(failed), danger: true });
+      // The note may have been edited, or left, while the files were saved: find the links again.
+      if (notes.current?.activePath() !== notePath || notes.current?.activeView() !== view) {
+        if (got.size) showToast('The versions are saved. Open the note and press Record again to write them into its links.');
+        return;
+      }
+      const changes: { from: number; to: number; insert: string }[] = [];
+      for (const { link, path, kind } of await unrecorded(view, notePath)) {
+        const value = got.get(`${kind}\u0000${path}`);
+        if (!value) continue;
+        const ref = kind === 'note' ? { ...link.ref, extra: withLinkNoteId(link.ref.extra, value) } : { ...link.ref, at: shortSha(value) };
+        changes.push({ from: link.from, to: link.to, insert: formatReference(link.label, ref, link.title, link.image) });
+      }
+      if (!changes.length) return;
+      view.dispatch({ changes });
+      forgetStatuses();
+      notes.current?.refresh();
+      void refreshVersions();
+      showToast(`Recorded ${changes.length} link${changes.length === 1 ? '' : 's'}`);
+    });
   };
 
   const checkMovedLinksRef = useRef(checkMovedLinks);
@@ -1328,12 +1377,13 @@ export function App() {
 
   const doSaveVersion = async (name: string) => {
     setSaveName(null);
-    let sha: string | null;
+    let sha: string | null | undefined;
     try {
-      sha = await api.saveVersion(name);
+      sha = await runBusy('Saving a version of this workspace…', () => api.saveVersion(name));
     } catch (e) {
       return setNotice({ text: 'The version wasn’t saved.', help: ipcError(e), danger: true });
     }
+    if (sha === undefined) return;
     if (!sha) return showToast(term(terminology, 'nothingToSave'));
     await refreshVersions();
     void refreshSharing(false);
@@ -2107,6 +2157,20 @@ export function App() {
         <button className="icon" title="Keyboard shortcuts (F1)" onClick={() => setShowShortcuts(true)}><Icon name="keyboard" /></button>
         <button className="icon" title="Settings" onClick={() => setShowSettings(true)}><Icon name="settings" /></button>
       </div>
+
+      {busy && (
+        <div className="notice busy" role="status" aria-live="polite">
+          <div className="notice-body">
+            <div>{busy.closing ? 'Locus will close as soon as this save finishes.' : busy.text}</div>
+            <div className="notice-help">
+              {busy.count ? `${busy.count}. ` : ''}Large files, like a textbook PDF, can take a minute. You can keep working; closing Locus waits for the save to finish.
+            </div>
+            <div className="load-bar indeterminate" role="progressbar" aria-label={busy.text}>
+              <div className="load-fill" />
+            </div>
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div className={'notice' + (notice.danger ? ' danger' : '')}>

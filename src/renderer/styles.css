@@ -510,6 +510,11 @@ svg.ico { width: 16px; height: 16px; flex: none; }
 @keyframes load-show { to { opacity: 1; } }
 @keyframes load-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 :root[data-motion="reduced"] .loading .load-bar.indeterminate .load-fill { animation: none; width: 100%; opacity: 0.45; }
+/* A save at work: shown only if it takes more than a moment, with a bar that keeps moving. */
+.notice.busy { opacity: 0; animation: load-show 0.2s ease 0.4s forwards; }
+.notice.busy .load-bar { width: min(420px, 100%); height: 5px; margin-top: 8px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.notice.busy .load-fill { height: 100%; width: 35%; background: var(--accent); border-radius: 3px; animation: load-slide 1.2s ease-in-out infinite; }
+:root[data-motion="reduced"] .notice.busy .load-fill { animation: none; width: 100%; opacity: 0.45; }
 
 .pdf-scroll { flex: 1; overflow: auto; background: var(--viewer-bg); }
 .pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px; }

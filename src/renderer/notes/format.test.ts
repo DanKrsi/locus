@@ -4,7 +4,7 @@ import { EditorSelection, EditorState, type TransactionSpec } from '@codemirror/
 import type { EditorView } from '@codemirror/view';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { formatState, nestList, setHeading, toggleLinePrefix, toggleWrap } from './format.ts';
+import { formatState, nestList, setHeading, toggleCodeBlock, toggleLinePrefix, toggleWrap } from './format.ts';
 
 /** A note with the selection marked by | (cursor) or « and ». Returns a stand-in for the editor. */
 function note(marked: string) {
@@ -120,4 +120,64 @@ test('the toolbar state names the list kind and quote at the cursor', () => {
   assert.equal(formatState(note('- bul|let').state).list, 'bullet');
   assert.equal(formatState(note('> quo|te').state).quote, true);
   assert.equal(formatState(note('pla|in').state).list, null);
+});
+
+const after = (marked: string, run: (v: EditorView) => void) => {
+  const v = note(marked);
+  run(v);
+  return text(v);
+};
+const quote = (v: EditorView) => toggleLinePrefix(v, '> ');
+
+test('the quote button takes out just the selected lines, with or without their own ">"', () => {
+  // A line straight under a quote belongs to it: the button is lit, and takes it out.
+  const v = note('> a\n«b»\n\n> c');
+  assert.equal(formatState(v.state).quote, true);
+  quote(v);
+  assert.equal(text(v), '> a\n\nb\n\n> c');
+  assert.equal(formatState(v.state).quote, false);
+  quote(v);
+  assert.equal(text(v), '> a\n\n> b\n\n> c');
+  assert.equal(after('> a\n> «b»\n> c', quote), '> a\n\nb\n> c');
+  assert.equal(after('> a\n> b|\nc', quote), '> a\n\nb\n> c');
+  assert.equal(after('«> a\nb»', quote), 'a\nb');
+  assert.equal(after('> |a', quote), 'a');
+  // Quoting a line leaves the text under it as it was.
+  assert.equal(after('«a»\nb', quote), '> a\n\nb');
+});
+
+test('a cursor at the start of a line stays with its text when the line leaves the quote', () => {
+  for (const marked of ['> a\n|b', '> a\n|> b']) {
+    const v = note(marked);
+    quote(v);
+    assert.equal(v.state.doc.lineAt(v.state.selection.main.head).text, 'b');
+  }
+});
+
+test('an item taken out of a list is its own paragraph', () => {
+  assert.equal(after('- a\n- «b»\n- c', (v) => toggleLinePrefix(v, '- ')), '- a\n\nb\n- c');
+  assert.equal(after('1. a\n2. «b»\n3. c', (v) => toggleLinePrefix(v, '1. ')), '1. a\n\nb\n\n3. c');
+});
+
+test('several lines inside one bold passage are un-bolded together', () => {
+  assert.equal(after('**«a\nb»**', (v) => toggleWrap(v, '**')), 'a\nb');
+  assert.equal(after('**a\n«b\nc»\nd**', (v) => toggleWrap(v, '**')), '**a**\nb\nc\n**d**');
+});
+
+test('the code block button wraps the selected lines and takes them out again', () => {
+  const v = note('x\n«a\nb»\ny');
+  toggleCodeBlock(v);
+  assert.equal(text(v), 'x\n```\na\nb\n```\ny');
+  assert.equal(formatState(v.state).codeBlock, true);
+  toggleCodeBlock(v);
+  assert.equal(text(v), 'x\na\nb\ny');
+  assert.equal(after('```js\na\n«b»\nc\n```', toggleCodeBlock), '```js\na\n```\nb\n```js\nc\n```');
+  assert.equal(after('```js\na|\nb\n```\nc', toggleCodeBlock), 'a\nb\nc');
+  assert.equal(after('> «a»\n> b', toggleCodeBlock), '> ```\n> a\n> ```\n> b');
+  assert.equal(after('> ```\n> a|\n> ```', toggleCodeBlock), '> a');
+  assert.equal(after('```\n|```', toggleCodeBlock), '');
+  const empty = note('|');
+  toggleCodeBlock(empty);
+  assert.equal(text(empty), '```\n\n```\n');
+  assert.equal(empty.state.selection.main.head, 4);
 });

@@ -38,9 +38,9 @@ import { iconSvg, kindIcon } from '../icons';
 import { tableElement, type EmbedContent } from './embeds';
 import { renderedTables } from './tables';
 import { editorZoom } from '../zoom';
-import { nestList, setHeading, toggleLinePrefix, toggleWrap } from './format';
+import { nestList, setHeading, toggleCodeBlock, toggleLinePrefix, toggleWrap } from './format';
 
-export { formatState, setHeading, toggleLinePrefix, toggleWrap, NO_FORMAT, type FormatState } from './format';
+export { formatState, setHeading, toggleCodeBlock, toggleLinePrefix, toggleWrap, NO_FORMAT, type FormatState } from './format';
 
 export interface LinkInfo {
   from: number;
@@ -1944,7 +1944,7 @@ export function createNoteEditor(parent: HTMLElement, opts: NoteEditorOptions): 
         { key: 'Mod-e', run: (v) => (toggleWrap(v, '`'), true) },
         { key: 'Mod-k', run: (v) => (insertLink(v), true) },
         { key: 'Alt-Shift-5', run: (v) => (toggleWrap(v, '~~'), true) },
-        { key: 'Mod-Shift-k', run: (v) => (insertBlock(v, '```\n\n```', 4), true) },
+        { key: 'Mod-Shift-k', run: (v) => (toggleCodeBlock(v), true) },
         { key: 'Mod-Shift-q', run: (v) => (toggleLinePrefix(v, '> '), true) },
         { key: 'Mod-Shift-]', run: (v) => (toggleLinePrefix(v, '- '), true) },
         { key: 'Mod-Shift-[', run: (v) => (toggleLinePrefix(v, '1. '), true) },

@@ -21,6 +21,7 @@ import {
   refreshEffect,
   setAttention,
   setHeading,
+  toggleCodeBlock,
   toggleLinePrefix,
   toggleWrap,
   NO_FORMAT,
@@ -898,7 +899,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
         {tool('italic', 'Italic (Ctrl+I)', (v) => toggleWrap(v, '*'), fmt.italic)}
         {tool('strike', 'Strikethrough (Alt+Shift+5)', (v) => toggleWrap(v, '~~'), fmt.strike)}
         {tool('inlineCode', 'Inline code (Ctrl+E)', (v) => toggleWrap(v, '`'), fmt.code)}
-        {tool('codeBlock', 'Code block (Ctrl+Shift+K)', (v) => insertBlock(v, '```\n\n```', 4))}
+        {tool('codeBlock', 'Code block (Ctrl+Shift+K)', (v) => toggleCodeBlock(v), fmt.codeBlock)}
         <div className="sep" />
         {tool('list', 'Bulleted list (Ctrl+Shift+]) · Tab nests', (v) => toggleLinePrefix(v, '- '), fmt.list === 'bullet')}
         {tool('numList', 'Numbered list (Ctrl+Shift+[) · Tab nests', (v) => toggleLinePrefix(v, '1. '), fmt.list === 'number')}

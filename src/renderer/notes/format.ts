@@ -22,11 +22,12 @@ export interface FormatState {
   heading: number;
   list: 'bullet' | 'number' | 'task' | null;
   quote: boolean;
+  codeBlock: boolean;
   canUndo: boolean;
   canRedo: boolean;
 }
 
-export const NO_FORMAT: FormatState = { bold: false, italic: false, strike: false, code: false, heading: 0, list: null, quote: false, canUndo: false, canRedo: false };
+export const NO_FORMAT: FormatState = { bold: false, italic: false, strike: false, code: false, heading: 0, list: null, quote: false, codeBlock: false, canUndo: false, canRedo: false };
 
 /** Quote and list markers at the start of a line, then a heading marker if there is one. */
 const BLOCK_PREFIX = /^((?:\s*>\s?)*\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?)(#{1,6}\s+)?/;
@@ -46,7 +47,8 @@ function enclosing(state: EditorState, from: number, to: number, name: string): 
 export function formatState(state: EditorState): FormatState {
   const r = state.selection.main;
   const inside = (mark: InlineMark) => !!enclosing(state, r.from, r.to, NODE_OF[mark]);
-  const text = state.doc.lineAt(r.head).text;
+  const line = state.doc.lineAt(r.head);
+  const text = line.text;
   const m = text.match(BLOCK_PREFIX)!;
   const marker = m[1];
   return {
@@ -56,7 +58,8 @@ export function formatState(state: EditorState): FormatState {
     code: inside('`'),
     heading: m[2] ? m[2].trim().length : 0,
     list: /\[[ xX]\]\s+$/.test(marker) ? 'task' : /\d+[.)]\s+$/.test(marker) ? 'number' : /[-*+]\s+$/.test(marker) ? 'bullet' : null,
-    quote: /^\s*>/.test(marker),
+    quote: /^\s*>/.test(marker) || lineIn(state, line, 'Blockquote'),
+    codeBlock: !!enclosing(state, r.from, r.to, 'FencedCode'),
     canUndo: undoDepth(state) > 0,
     canRedo: redoDepth(state) > 0,
   };
@@ -84,8 +87,17 @@ export function toggleWrap(view: EditorView, mark: InlineMark) {
   view.dispatch(
     state.changeByRange((r) => {
       const changes: ChangeSpec[] = [];
-      const segs = segments(state, r.from, r.to);
+      let segs = segments(state, r.from, r.to);
       const remove = segs.length > 0 && segs.every((s) => enclosing(state, s.from, s.to, name));
+      if (remove) {
+        // Lines that share one pair of marks are un-formatted as one piece.
+        segs = segs.reduce<typeof segs>((out, s) => {
+          const last = out[out.length - 1];
+          if (last && enclosing(state, last.from, s.to, name)) last.to = s.to;
+          else out.push({ ...s });
+          return out;
+        }, []);
+      }
       let cursor: number | null = null;
       for (const s of segs) {
         const node = enclosing(state, s.from, s.to, name);
@@ -172,27 +184,120 @@ const QUOTE_MARK = /^>\s?/;
 const kindOf = (rest: string): LinePrefix | null =>
   /^[-*+]\s+\[[ xX]\]\s/.test(rest) ? '- [ ] ' : /^[-*+]\s/.test(rest) ? '- ' : /^\d+[.)]\s/.test(rest) ? '1. ' : null;
 
-/** Bulleted, numbered or task list, or quote. A list changes kind in place; the same button again removes it. */
+/**
+ * Whether a line is part of a quote or list, by the note's structure. A line of plain text straight
+ * under a quoted one (or a list item) belongs to it without having a marker of its own.
+ */
+function lineIn(state: EditorState, line: { from: number; to: number; text: string }, name: 'Blockquote' | 'ListItem'): boolean {
+  return !!line.text.trim() && !!enclosing(state, line.from + line.text.match(INDENT)![0].length, line.to, name);
+}
+
+/**
+ * Bulleted, numbered or task list, or quote. A list changes kind in place; the same button again
+ * removes it, from the selected lines only: a blank line goes in where a neighbour would otherwise
+ * take them back in (or be left without its own format).
+ */
 export function toggleLinePrefix(view: EditorView, prefix: LinePrefix) {
+  const { state } = view;
   const lines = selectedLines(view).filter((l, _i, all) => all.length === 1 || l.text.trim());
   const parts = lines.map((l) => {
+    const line = state.doc.lineAt(l.from);
     const indent = l.text.match(INDENT)![0];
-    return { ...l, indent, rest: l.text.slice(indent.length) };
+    return { line, from: l.from, indent, rest: l.text.slice(indent.length) };
   });
   const quote = prefix === '> ';
-  const has = (rest: string) => (quote ? QUOTE_MARK.test(rest) : kindOf(rest) === prefix);
-  const remove = parts.length > 0 && parts.every((l) => has(l.rest));
+  const has = (l: (typeof parts)[number]) => (quote ? QUOTE_MARK.test(l.rest) || lineIn(state, l.line, 'Blockquote') : kindOf(l.rest) === prefix);
+  const remove = parts.length > 0 && parts.every(has);
+  const selected = new Set(parts.map((l) => l.line.number));
+  /** The line next to a selected one, when it has text and isn't selected itself. */
+  const beside = (n: number) => {
+    if (n < 1 || n > state.doc.lines || selected.has(n)) return null;
+    const line = state.doc.line(n);
+    return line.text.trim() ? line : null;
+  };
   const counters = new Map<string, number>();
-  const changes = parts.map(({ from, indent, rest }) => {
+  const changes: ChangeSpec[] = [];
+  for (const { line, from, indent, rest } of parts) {
     const at = from + indent.length;
-    if (quote) return remove ? { from: at, to: at + rest.match(QUOTE_MARK)![0].length } : { from: at, insert: '> ' };
+    const above = beside(line.number - 1);
+    const below = beside(line.number + 1);
+    if (remove && above && above.text.replace(/[>\s]/g, '') && lineIn(state, above, quote ? 'Blockquote' : 'ListItem')) changes.push({ from, insert: '\n' });
+    if (quote) {
+      if (!remove) changes.push({ from: at, insert: '> ' });
+      else if (QUOTE_MARK.test(rest)) changes.push({ from: at, to: at + rest.match(QUOTE_MARK)![0].length });
+      if (below && !QUOTE_MARK.test(below.text.trimStart())) {
+        // Text under the selection keeps what it was: quoted, or not.
+        if (lineIn(state, below, 'Blockquote')) {
+          if (remove) changes.push({ from: below.from, insert: '> ' });
+        } else if (!remove && enclosing(state, line.to, below.from + below.text.match(INDENT)![0].length + 1, 'Paragraph')) {
+          changes.push({ from: below.from, insert: '\n' });
+        }
+      }
+      continue;
+    }
     const old = rest.match(LIST_MARK)?.[0].length ?? 0;
     // Numbers count separately at each level of nesting.
     const n = (counters.get(indent) ?? 0) + 1;
     counters.set(indent, n);
-    return { from: at, to: at + old, insert: remove ? '' : prefix === '1. ' ? `${n}. ` : prefix };
-  });
+    changes.push({ from: at, to: at + old, insert: remove ? '' : prefix === '1. ' ? `${n}. ` : prefix });
+    // A number other than 1 straight under plain text would read as more of that text.
+    if (remove && below && kindOf(below.text.trimStart()) === '1. ') changes.push({ from: below.from, insert: '\n' });
+  }
   apply(view, changes);
+  view.focus();
+}
+
+/**
+ * Code block: puts the selected lines in one, or opens an empty one at the cursor. Inside a code
+ * block it takes the selected lines out, or the whole block when nothing is selected.
+ */
+export function toggleCodeBlock(view: EditorView) {
+  const { state } = view;
+  const { doc } = state;
+  const r = state.selection.main;
+  const block = enclosing(state, r.from, r.to, 'FencedCode');
+  if (block) {
+    const open = doc.lineAt(block.from);
+    const last = doc.lineAt(block.to);
+    const marks = block.getChildren('CodeMark');
+    const close = marks.length > 1 && last.number > open.number ? last : null;
+    const first = open.number + 1;
+    const end = close ? close.number - 1 : last.number;
+    let a = r.empty ? first : Math.max(first, doc.lineAt(r.from).number);
+    let b = r.empty ? end : Math.min(end, doc.lineAt(r.to).number);
+    if (first > end) {
+      // Nothing in it.
+      apply(view, [{ from: block.from, to: block.to }]);
+      view.focus();
+      return;
+    }
+    if (a > b) [a, b] = [first, end];
+    // What stands before the fence (a quote's ">") goes before each new one too.
+    const lead = doc.sliceString(open.from, block.from).replace(/[^>\s]/g, ' ');
+    const fence = doc.sliceString(marks[0].from, marks[0].to);
+    const info = open.text.slice(block.from - open.from);
+    const changes: ChangeSpec[] = [];
+    if (a > first) changes.push({ from: doc.line(a).from, insert: `${lead}${fence}\n` });
+    else if (/^[>\s]*$/.test(doc.sliceString(open.from, block.from))) changes.push({ from: open.from, to: Math.min(doc.length, open.to + 1) });
+    else changes.push({ from: block.from, to: open.to });
+    if (b < end) changes.push({ from: doc.line(b).to, insert: `\n${lead}${info}` });
+    else if (close) changes.push({ from: close.from - 1, to: close.to });
+    apply(view, changes);
+  } else if (r.empty) {
+    const line = doc.lineAt(r.from);
+    const before = r.from === line.from ? '' : '\n';
+    view.dispatch({ changes: { from: r.from, insert: `${before}\`\`\`\n\n\`\`\`\n` }, selection: { anchor: r.from + before.length + 4 }, scrollIntoView: true });
+  } else {
+    const a = doc.lineAt(r.from);
+    const b = doc.lineAt(r.to);
+    const text = doc.sliceString(a.from, b.to);
+    const quoted = a.text.match(/^(?:\s*>\s?)*/)![0];
+    const lead = text.split('\n').every((l) => l.startsWith(quoted)) ? quoted : '';
+    // A fence longer than any in the text, so the text can't end the block.
+    const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`{3,}/g)].map((m) => m[0].length + 1)));
+    const set = state.changes([{ from: a.from, insert: `${lead}${fence}\n` }, { from: b.to, insert: `\n${lead}${fence}` }]);
+    view.dispatch({ changes: set, selection: { anchor: set.mapPos(r.from, 1), head: set.mapPos(r.to, -1) } });
+  }
   view.focus();
 }
 

@@ -27,7 +27,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewlineAndIndent, isolateHistory, redo, undo } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentMore, indentWithTab, insertNewlineAndIndent, isolateHistory, redo, undo } from '@codemirror/commands';
 import { insertNewlineContinueMarkup, markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { HighlightStyle, ensureSyntaxTree, syntaxHighlighting, syntaxTree } from '@codemirror/language';
@@ -39,10 +39,10 @@ import { iconSvg, kindIcon } from '../icons';
 import { tableElement, type EmbedContent } from './embeds';
 import { renderedTables } from './tables';
 import { editorZoom } from '../zoom';
-import { nestList, setHeading, toggleCodeBlock, toggleLinePrefix, toggleWrap } from './format';
-import { copyText, pasteText } from './inline';
+import { insertRule, nestList, segments, setHeading, setTyping, styleAt, toggleCodeBlock, toggleLinePrefix, toggleWrap, typingField } from './format';
+import { CODE, copyText, inlineRegion, inlineText, inlineTokens, pasteText, plainText, typeText } from './inline';
 
-export { formatState, setHeading, toggleCodeBlock, toggleLinePrefix, toggleWrap, NO_FORMAT, type FormatState } from './format';
+export { formatState, insertRule, setHeading, toggleCodeBlock, toggleLinePrefix, toggleWrap, NO_FORMAT, type FormatState } from './format';
 
 export interface LinkInfo {
   from: number;
@@ -300,6 +300,20 @@ const revealField = StateField.define<{ from: number; to: number } | null>({
     return tr.selection && (head < value.from || head > value.to) ? null : value;
   },
 });
+
+/** Enter or Escape finishes editing a link's target, with the cursor after the link. */
+const finishReveal = (view: EditorView): boolean => {
+  const r = view.state.field(revealField, false);
+  if (!r) return false;
+  view.dispatch({ selection: { anchor: r.to }, effects: revealEffect.of(null) });
+  return true;
+};
+export const revealKeymap = Prec.highest(
+  keymap.of([
+    { key: 'Enter', run: finishReveal },
+    { key: 'Escape', run: finishReveal },
+  ]),
+);
 
 /** Shows the raw markdown of a link so its target can be edited by hand. */
 export function revealLink(view: EditorView, info: LinkInfo) {
@@ -1146,6 +1160,14 @@ function buildDecorations(view: EditorView, opts: NoteEditorOptions): Preview {
           if (mark) conceal(hide, mark.from, state.sliceDoc(mark.to, mark.to + 1) === ' ' ? mark.to + 1 : mark.to);
           return;
         }
+        const underlined = name.match(/^SetextHeading(\d)$/);
+        if (underlined) {
+          // A heading made by a line of "===" or "---" under it, as other programs write them.
+          const mark = node.getChild('HeaderMark');
+          eachLine(node.from, mark ? state.doc.lineAt(mark.from).from - 1 : node.to, `cm-h${underlined[1]}`);
+          if (mark) decos.push(markCls('cm-mdmark').range(mark.from, mark.to));
+          return;
+        }
         switch (name) {
           case 'StrongEmphasis':
           case 'Emphasis':
@@ -1324,6 +1346,8 @@ function livePreview(opts: NoteEditorOptions): Extension {
     // Filters run last to first: the cursor is placed once the formatting is tidied.
     cursorAfterLineMarks,
     keepFormatting,
+    typingField,
+    formatComposed,
     copyWhole,
     // Ahead of the markdown keys, so Backspace at the start of a list item takes its bullet away
     // whole (rather than leaving its indent showing).
@@ -1345,6 +1369,8 @@ export function inlineEditorExtensions(opts: NoteEditorOptions): Extension {
     renameField,
     renameFilter,
     renameKeymap,
+    revealField,
+    revealKeymap,
     markdown({ base: markdownLanguage }),
     syntaxHighlighting(codeHighlight),
     livePreview(opts),
@@ -1352,6 +1378,8 @@ export function inlineEditorExtensions(opts: NoteEditorOptions): Extension {
       { key: 'Mod-b', run: (v) => (toggleWrap(v, '**'), true) },
       { key: 'Mod-i', run: (v) => (toggleWrap(v, '*'), true) },
       { key: 'Mod-e', run: (v) => (toggleWrap(v, '`'), true) },
+      { key: 'Alt-Shift-5', run: (v) => (toggleWrap(v, '~~'), true) },
+      { key: 'Mod-k', run: (v) => (insertLink(v), true) },
       ...historyKeymap,
       ...defaultKeymap,
     ]),
@@ -1654,10 +1682,23 @@ const HAND_EDIT = ['input.type', 'input.paste', 'input.drop', 'delete', 'move.dr
  * written as one, so pasting bold into or beside bold leaves no marks showing. Null for other edits.
  */
 function pasteFormatted(tr: Transaction): TransactionSpec | null {
-  if (tr.annotation(safeEdit) || !(tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop'))) return null;
-  const start = tr.startState;
-  const edits: { from: number; to: number; insert: string }[] = [];
+  const moved = tr.isUserEvent('move.drop');
+  if (tr.annotation(safeEdit) || !(moved || tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop'))) return null;
+  let start = tr.startState;
+  let edits: { from: number; to: number; insert: string }[] = [];
   tr.changes.iterChanges((from, to, _a, _b, inserted) => edits.push({ from, to, insert: inserted.toString() }));
+  let taken: ChangeSet | null = null;
+  if (moved && edits.length === 2) {
+    // Dragged to a new place: it goes from the old one as if deleted, then into the new one.
+    const put = edits.find((e) => e.insert && e.from === e.to);
+    const gone = edits.find((e) => !e.insert);
+    if (!put || !gone) return null;
+    taken = start.changes(safeDeletion(start, gone.from, gone.to));
+    const tidy = tidyAfter(start, taken, taken.apply(start.doc));
+    if (tidy.specs.length) taken = taken.compose(ChangeSet.of(tidy.specs, taken.newLength));
+    edits = [{ from: taken.mapPos(put.from, 1), to: taken.mapPos(put.from, 1), insert: put.insert }];
+    start = start.update({ changes: taken, filter: false }).state;
+  }
   if (edits.length !== 1 || !edits[0].insert) return null;
   const { insert } = edits[0];
   let { from, to } = edits[0];
@@ -1677,6 +1718,7 @@ function pasteFormatted(tr: Transaction): TransactionSpec | null {
     changes = changes.compose(set);
     cursor = set.mapPos(cursor, -1);
   }
+  if (taken) changes = taken.compose(changes);
   return {
     changes,
     selection: { anchor: cursor },
@@ -1685,6 +1727,85 @@ function pasteFormatted(tr: Transaction): TransactionSpec | null {
     annotations: [Transaction.userEvent.of(tr.annotation(Transaction.userEvent)!), safeEdit.of(true)],
   };
 }
+
+/** An edit put in by typeText or the like, as a transaction that is left as it is. */
+function placed(tr: Transaction, edit: { from: number; to: number; insert: string; cursor: number }, effects: readonly StateEffect<unknown>[] = tr.effects): TransactionSpec {
+  // Only what differs is changed, so undo takes back what was typed.
+  const old = tr.startState.sliceDoc(edit.from, edit.to);
+  let a = 0;
+  while (a < old.length && a < edit.insert.length && old[a] === edit.insert[a]) a++;
+  let b = 0;
+  while (b < old.length - a && b < edit.insert.length - a && old[old.length - 1 - b] === edit.insert[edit.insert.length - 1 - b]) b++;
+  return {
+    changes: { from: edit.from + a, to: edit.to - b, insert: edit.insert.slice(a, edit.insert.length - b) },
+    selection: { anchor: edit.cursor },
+    effects,
+    scrollIntoView: tr.scrollIntoView,
+    annotations: [Transaction.userEvent.of(tr.annotation(Transaction.userEvent)!), safeEdit.of(true)],
+  };
+}
+
+/** Text typed after Ctrl+B or the like with nothing selected: it takes that formatting. Null otherwise. */
+function typeFormatted(tr: Transaction): TransactionSpec | null {
+  const typing = tr.startState.field(typingField, false);
+  if (!typing || tr.annotation(safeEdit) || !tr.isUserEvent('input.type')) return null;
+  const start = tr.startState;
+  let insert = '';
+  let single = true;
+  tr.changes.iterChanges((from, to, _a, _b, inserted) => {
+    if (from !== typing.pos || to !== from || insert) single = false;
+    insert = inserted.toString();
+  });
+  if (!single || !insert || insert.includes('\n')) return null;
+  const tree = ensureSyntaxTree(start, start.doc.length, 200) ?? syntaxTree(start);
+  const edit = typeText(tree, (a, b) => start.sliceDoc(a, b), start.doc.length, typing.pos, typing.pos, insert, typing.style);
+  return edit && placed(tr, edit, [...tr.effects, setTyping.of({ pos: edit.cursor, style: typing.style })]);
+}
+
+/**
+ * A letter typed (or text deleted) right beside formatting that ends in punctuation would undo it:
+ * "**Note:**x" isn't bold in markdown. It is written so that it stays. Null when nothing breaks.
+ */
+function keepBeside(start: EditorState, changes: ChangeSet, tr: Transaction, cursor: number): TransactionSpec | null {
+  const edits: { from: number; to: number; insert: string }[] = [];
+  changes.iterChanges((from, to, _a, _b, inserted) => edits.push({ from, to, insert: inserted.toString() }));
+  if (edits.length !== 1 || start.field(revealField, false)) return null;
+  const { from, to, insert } = edits[0];
+  if (insert && !/^[\p{L}\p{N}]+$/u.test(insert)) return null;
+  const line = start.doc.lineAt(from);
+  if (to > line.to || !/[*~`]/.test(start.sliceDoc(Math.max(line.from, from - 3), from) + start.sliceDoc(to, Math.min(line.to, to + 3)))) return null;
+  const old = (a: number, b: number) => start.sliceDoc(a, b);
+  const tree = ensureSyntaxTree(start, line.to, 100) ?? syntaxTree(start);
+  if (plainText(tree, old, line.from, line.to) === start.sliceDoc(line.from, line.to)) return null;
+  const doc = changes.apply(start.doc);
+  const end = changes.mapPos(line.to, 1);
+  const now = plainText(markdownLanguage.parser.parse(doc.sliceString(line.from, end)), (a, b) => doc.sliceString(line.from + a, line.from + b), 0, end - line.from);
+  const want = plainText(tree, old, line.from, from) + insert + plainText(tree, old, to, line.to);
+  if (now === want) return null;
+  const edit = typeText(tree, old, start.doc.length, from, to, insert, insert ? styleAt(start, from) : 0);
+  return edit && placed(tr, insert ? edit : { ...edit, cursor: Math.min(edit.cursor, cursor) });
+}
+
+/** Composed text (an input method) is formatted once it is finished: changing it sooner breaks it. */
+const formatComposed = EditorView.domEventHandlers({
+  compositionend: (_e, view) => {
+    setTimeout(() => {
+      const typing = view.state.field(typingField, false);
+      if (!typing || typing.composing === undefined || typing.composing >= typing.pos || view.composing) return;
+      const { state } = view;
+      const text = state.sliceDoc(typing.composing, typing.pos);
+      const edit = typeText(syntaxTree(state), (a, b) => state.sliceDoc(a, b), state.doc.length, typing.composing, typing.pos, text, typing.style);
+      if (!edit) return;
+      view.dispatch({
+        changes: { from: edit.from, to: edit.to, insert: edit.insert },
+        selection: { anchor: edit.cursor },
+        effects: setTyping.of({ pos: edit.cursor, style: typing.style }),
+        annotations: safeEdit.of(true),
+      });
+    }, 0);
+    return false;
+  },
+});
 
 /** Copy, cut and drag take whole formatting: marks the selection cut through are put back in. */
 const copyWhole = EditorView.clipboardOutputFilter.of((text, state) => {
@@ -1702,8 +1823,8 @@ const keepFormatting = EditorState.transactionFilter.of((tr) => {
   const start = tr.startState;
   if (!tr.docChanged || start.readOnly || start.field(renameField, false)) return tr;
   if (!HAND_EDIT.some((e) => tr.isUserEvent(e)) || tr.isUserEvent('input.type.compose')) return tr;
-  const pasted = pasteFormatted(tr);
-  if (pasted) return pasted;
+  const written = pasteFormatted(tr) ?? typeFormatted(tr);
+  if (written) return written;
   let changes = tr.changes;
   let selection: EditorSelection | undefined = tr.selection;
   if (!tr.annotation(safeEdit)) {
@@ -1731,6 +1852,10 @@ const keepFormatting = EditorState.transactionFilter.of((tr) => {
   const doc = changes.apply(start.doc);
   const tidy = tidyAfter(start, changes, doc);
   tidy.specs.push(...renumberAfter(start, changes, doc));
+  if (!tidy.specs.length) {
+    const beside = keepBeside(start, changes, tr, (selection ?? start.selection.map(changes)).main.head);
+    if (beside) return beside;
+  }
   if (changes === tr.changes && !tidy.specs.length) return tr;
   const first = changes === tr.changes ? tr : {
     changes,
@@ -1914,28 +2039,66 @@ function deleteSmart(view: EditorView, preview: Preview | undefined, dir: -1 | 1
 
 // ---------- Formatting commands ----------
 
-export function insertBlock(view: EditorView, text: string, cursorOffset?: number) {
-  const r = view.state.selection.main;
-  const line = view.state.doc.lineAt(r.from);
-  const atLineStart = r.from === line.from;
-  const prefix = atLineStart ? '' : '\n';
-  const insert = prefix + text + '\n';
-  view.dispatch({
-    changes: { from: r.from, to: r.to, insert },
-    selection: { anchor: r.from + prefix.length + (cursorOffset ?? text.length) },
-    scrollIntoView: true,
-  });
-  view.focus();
+/** Tab on plain text indents it, but never so far that markdown would read it as code. */
+function keepText(view: EditorView): boolean {
+  let next: EditorState | null = null;
+  indentMore({ state: view.state, dispatch: (tr) => (next = tr.state) });
+  const code = (state: EditorState) => {
+    let n = 0;
+    (ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state)).iterate({ enter: (x) => void (x.name === 'CodeBlock' && n++) });
+    return n;
+  };
+  return !!next && code(next) > code(view.state);
 }
 
+/**
+ * Makes the selected text a web link and shows its address, selected, to type over; on a link that
+ * is there already, shows its address. A link stays on one line and holds no other links.
+ */
 export function insertLink(view: EditorView) {
-  const r = view.state.selection.main;
-  const text = view.state.sliceDoc(r.from, r.to) || 'link';
-  const insert = `[${text}](https://)`;
-  view.dispatch({
-    changes: { from: r.from, to: r.to, insert },
-    selection: { anchor: r.from + text.length + 3, head: r.from + insert.length - 1 },
-  });
+  const { state } = view;
+  const r = state.selection.main;
+  const there = linkAt(state, r.from);
+  if (there && !there.image && there.from < Math.max(r.to, r.from + 1) && r.to <= there.to) {
+    revealLink(view, there);
+    view.dispatch({ selection: { anchor: there.labelTo + 2, head: there.to - 1 } });
+    return;
+  }
+  const text = (a: number, b: number) => state.sliceDoc(a, b);
+  const tree = ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state);
+  let [part] = segments(state, r.from, r.to);
+  for (let n: SyntaxNode | null = tree.resolveInner(r.from, 1); n; n = n.parent) if (n.name === 'FencedCode' || n.name === 'CodeBlock') return;
+  if (!part && !r.empty) return;
+  part ??= { from: r.from, to: r.from };
+  let label = 'link';
+  if (part.from < part.to) {
+    const region = inlineRegion(tree, text, part.from, part.to);
+    const all = inlineTokens(tree, text, region.from, region.to);
+    // Code goes into a link whole: there are no links inside code.
+    const code = (t?: (typeof all)[number]) => !!t && !!(t.style & CODE);
+    let a = all.findIndex((t) => t.from >= part.from);
+    let b = all.findLastIndex((t) => t.to <= part.to);
+    while (code(all[a]) && code(all[a - 1])) a--;
+    while (code(all[b]) && code(all[b + 1])) b++;
+    part = {
+      from: code(all[a]) ? (all[a - 1]?.to ?? region.from) : all[a].from,
+      to: code(all[b]) ? (all[b + 1]?.from ?? region.to) : all[b].to,
+    };
+    const picked = all
+      .filter((t) => t.from >= part.from && t.to <= part.to && t.kind !== 'open' && t.kind !== 'close')
+      .map((t) => (/^[[\]]$/.test(t.text) && !(t.style & CODE) ? { ...t, text: '\\' + t.text } : t));
+    label = inlineText(picked);
+  }
+  const link = `[${label}](https://)`;
+  const pasted = pasteText(tree, markdownLanguage.parser.parse(link), text, state.doc.length, part.from, part.to, link);
+  const edit = pasted ?? { from: part.from, to: part.to, insert: link, cursor: part.from + link.length };
+  const end = edit.insert.indexOf('](https://)', Math.max(0, edit.cursor - edit.from - link.length)) + edit.from + '](https://)'.length;
+  view.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.insert }, selection: { anchor: end - 1 }, scrollIntoView: true });
+  const made = linkAt(view.state, end - 1);
+  if (made) {
+    revealLink(view, made);
+    view.dispatch({ selection: { anchor: made.labelTo + 2, head: made.to - 1 } });
+  }
   view.focus();
 }
 
@@ -1974,6 +2137,7 @@ export function createNoteEditor(parent: HTMLElement, opts: NoteEditorOptions): 
       activeLinkField,
       attentionField,
       revealField,
+      revealKeymap,
       livePreview(opts),
       renderedTables(opts),
       imagePasting(opts),
@@ -2001,6 +2165,7 @@ export function createNoteEditor(parent: HTMLElement, opts: NoteEditorOptions): 
         ...[0, 1, 2, 3, 4, 5, 6].map((l) => ({ key: `Mod-${l}`, run: (v: EditorView) => (setHeading(v, l), true) })),
         { key: 'Tab', run: (v) => nestList(v, 1) },
         { key: 'Shift-Tab', run: (v) => nestList(v, -1) },
+        { key: 'Tab', run: keepText },
         ...searchKeymap,
         ...historyKeymap,
         indentWithTab,

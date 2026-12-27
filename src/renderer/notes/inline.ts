@@ -304,10 +304,36 @@ export function pasteText(tree: Tree, pasted: Tree, text: Slice, length: number,
   const added = inlineTokens(pasted, (a, b) => insert.slice(a, b), 0, insert.length);
   if (!added.some((t) => t.style)) return null;
   for (const pos of [from, to])
+    for (let n: SyntaxNode | null = tree.resolveInner(pos, pos === from ? 1 : -1); n; n = n.parent) if (n.name === 'InlineCode' && n.from < from && n.to > to) return null;
+  return putTokens(tree, text, length, from, to, added);
+}
+
+/** Typed text put in place of [from, to) with the given formatting, whatever is around it. */
+export function typeText(tree: Tree, text: Slice, length: number, from: number, to: number, insert: string, style: number) {
+  const added = [...insert].map((ch): Token => ({ from: 0, to: 0, text: ch, style, kind: /\s/.test(ch) ? 'space' : 'text' }));
+  return putTokens(tree, text, length, from, to, added, style);
+}
+
+/** The text of [from, to) as it is seen, without the marks of its formatting. */
+export const plainText = (tree: Tree, text: Slice, from: number, to: number) =>
+  inlineTokens(tree, text, from, to)
+    .filter((t) => t.kind === 'text' || t.kind === 'space')
+    .map((t) => t.text)
+    .join('');
+
+/** Puts text in place of [from, to). `join` formats the spaces before it too, up to text that has the same formatting. */
+function putTokens(tree: Tree, text: Slice, length: number, from: number, to: number, added: Token[], join = 0) {
+  for (const pos of [from, to])
     for (let n: SyntaxNode | null = tree.resolveInner(pos, pos === from ? 1 : -1); n; n = n.parent)
-      if (/^(FencedCode|CodeBlock|Table|HTMLBlock|CommentBlock)$/.test(n.name) || (n.name === 'InlineCode' && n.from < from && n.to > to)) return null;
-  const region = inlineRegion(tree, text, from, to);
+      if (/^(FencedCode|CodeBlock|Table|HTMLBlock|CommentBlock)$/.test(n.name)) return null;
+  let start = from;
+  if (join) while (start > 0 && /[ \t]/.test(text(start - 1, start))) start--;
+  const region = inlineRegion(tree, text, start, to);
   const old = inlineTokens(tree, text, region.from, region.to);
+  if (join) {
+    const last = old.findLast((t) => t.to <= start);
+    if (last) for (const t of old) if (t.from >= start && t.to <= from) t.style |= last.style & join;
+  }
   const kept = (t: Token) => t.kind === 'text' || t.kind === 'space';
   const before = old.filter((t) => t.to <= from && kept(t));
   const after = old.filter((t) => t.from >= to && kept(t));
@@ -335,7 +361,7 @@ export function pasteText(tree: Tree, pasted: Tree, text: Slice, length: number,
   const marks = inlineMarks(tokens, text(Math.max(0, region.from - 1), region.from), text(region.to, Math.min(length, region.to + 1)));
   let out = '';
   let cursor = 0;
-  const last = added[added.length - 1];
+  const last = added[added.length - 1] ?? before[before.length - 1];
   tokens.forEach((t, i) => {
     out += marks[i] + t.text;
     if (t === last) cursor = out.length;

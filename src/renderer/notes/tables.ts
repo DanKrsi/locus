@@ -5,10 +5,13 @@
 import { EditorState, Prec, StateField, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from '@codemirror/view';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import { markdownLanguage } from '@codemirror/lang-markdown';
 import { fileKind, parseDestination } from '../../core/link';
 import { extractLinks } from '../../core/mdlinks';
 import { iconSvg, kindIcon } from '../icons';
-import { inlineEditorExtensions, linkAt, refBadges, refreshEffect, type LinkInfo, type NoteEditorOptions, type RefStatus } from './editor';
+import { inlineEditorExtensions, linkAt, refBadges, refreshEffect, revealKeymap, type LinkInfo, type NoteEditorOptions, type RefStatus } from './editor';
+import { blockBelow } from './format';
+import { BOLD, CODE, ITALIC, STRIKE, inlineTokens, type Token } from './inline';
 
 interface Cell {
   text: string;
@@ -59,19 +62,43 @@ function alignments(sep: string[]): ('left' | 'center' | 'right' | undefined)[] 
   });
 }
 
-/** Light inline formatting for cell text: **bold**, *italic*, `code`. */
-function appendInline(parent: HTMLElement, text: string) {
-  const re = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
-  let last = 0;
-  for (const m of text.matchAll(re)) {
-    if (m.index! > last) parent.append(unescapePipes(text.slice(last, m.index)));
-    const t = m[0];
-    const el = document.createElement(t.startsWith('**') ? 'strong' : t.startsWith('`') ? 'code' : 'em');
-    el.textContent = unescapePipes(t.startsWith('**') ? t.slice(2, -2) : t.slice(1, -1));
-    parent.append(el);
-    last = m.index! + t.length;
+const TAGS: [number, string][] = [
+  [BOLD, 'strong'],
+  [ITALIC, 'em'],
+  [STRIKE, 's'],
+  [CODE, 'code'],
+];
+
+/** Adds a character (or a piece that stays whole) to drawn text, joining what is formatted the same. */
+function appendToken(parent: HTMLElement, text: string, style: number) {
+  // "\*" shows as "*": the backslash only keeps it from being markup.
+  const shown = unescapePipes(style & CODE ? text : text.replace(/^\\(?=[^\w\s]$)/, ''));
+  const last = parent.lastChild;
+  if (last instanceof HTMLElement ? last.dataset.style === String(style) : last && !style) {
+    let el: Node = last!;
+    while (el.lastChild) el = el.lastChild;
+    (el as Text).data += shown;
+    return;
   }
-  if (last < text.length) parent.append(unescapePipes(text.slice(last)));
+  let el = parent;
+  for (const [bit, tag] of TAGS)
+    if (style & bit) {
+      el = el.appendChild(document.createElement(tag));
+      if (el.parentElement === parent) el.dataset.style = String(style);
+    }
+  el.append(shown);
+}
+
+/** Text with its formatting. In a table "\|" is a bar, in code too. */
+function drawTokens(parent: HTMLElement, tokens: Token[], style = 0) {
+  tokens.forEach((t, i) => {
+    if (!(t.text === '\\' && tokens[i + 1]?.text === '|')) appendToken(parent, t.text, t.style | style);
+  });
+}
+
+/** A link's label, with its own formatting and what is around the link. */
+function appendInline(parent: HTMLElement, text: string, style: number) {
+  drawTokens(parent, inlineTokens(markdownLanguage.parser.parse(text), (a, b) => text.slice(a, b), 0, text.length), style);
 }
 
 const unescapePipes = (s: string) => s.replace(/\\\|/g, '|');
@@ -151,16 +178,22 @@ function dispatchThenFocus(view: EditorView, spec: Parameters<EditorView['dispat
 /** Inserts a new table below the cursor and starts editing its first header cell. */
 export function insertTable(view: EditorView) {
   const { state } = view;
-  const line = state.doc.lineAt(state.selection.main.head);
-  const pos = line.length ? line.to : line.from;
-  const before = line.length ? '\n\n' : line.number > 1 && state.doc.line(line.number - 1).length ? '\n' : '';
-  const text = '| Column 1 | Column 2 |\n| --- | --- |\n|  |  |';
-  pendingFocus = { view, from: pos + before.length, row: 0, col: 0, select: true };
+  const { from, to, insert, start, end } = blockBelow(state, ['| Column 1 | Column 2 |', '| --- | --- |', '|  |  |'], true);
+  pendingFocus = { view, from: start, row: 0, col: 0, select: true };
   dispatchThenFocus(view, {
-    changes: { from: pos, insert: before + text + '\n\n' },
-    selection: { anchor: pos + before.length + text.length + 2 },
+    changes: { from, to, insert },
+    selection: { anchor: Math.min(end + 2, state.doc.length + insert.length - (to - from)) },
     scrollIntoView: true,
   });
+}
+
+/** The small editor of the table cell being edited in a note, if there is one. */
+export function cellEditor(view: EditorView): EditorView | null {
+  for (const wrap of view.dom.querySelectorAll<HTMLElement>('.cm-md-table.editing')) {
+    const e = editing.get(wrap);
+    if (e) return e.editor;
+  }
+  return null;
 }
 
 // ---------- Editing cells ----------
@@ -242,15 +275,21 @@ class TableWidget extends WidgetType {
 function fillCell(td: HTMLElement, cell: Cell, view: EditorView, opts: NoteEditorOptions) {
   td.textContent = '';
   let last = 0;
+  // Read whole, so bold that starts before a link and ends after it is still bold.
+  const tokens = inlineTokens(markdownLanguage.parser.parse(cell.text), (a, b) => cell.text.slice(a, b), 0, cell.text.length);
+  const between = (from: number, to: number) => {
+    drawTokens(td, tokens.filter((t) => t.from >= from && t.to <= to));
+  };
   for (const link of extractLinks(cell.text)) {
-    appendInline(td, cell.text.slice(last, link.from));
+    between(last, link.from);
+    const around = tokens.find((t) => t.from === link.from)?.style ?? 0;
     last = link.to;
     const ref = parseDestination(link.dest);
     if (!ref) continue;
     if (ref.pathKind === 'web') {
       const a = document.createElement('a');
       a.className = 'cm-weblink';
-      a.textContent = link.label;
+      appendInline(a, link.label, around);
       a.title = link.dest;
       a.addEventListener('mousedown', (e) => {
         e.preventDefault();
@@ -265,7 +304,8 @@ function fillCell(td: HTMLElement, cell: Cell, view: EditorView, opts: NoteEdito
     const span = document.createElement('span');
     span.className = 'cm-ref' + (status.state === 'broken' ? ' broken' : '');
     span.innerHTML = iconSvg(kindIcon(fileKind(ref.path)));
-    span.append(link.label, ...refBadges(status));
+    appendInline(span, link.label, around);
+    span.append(...refBadges(status));
     span.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -274,7 +314,7 @@ function fillCell(td: HTMLElement, cell: Cell, view: EditorView, opts: NoteEdito
     });
     td.append(span);
   }
-  appendInline(td, cell.text.slice(last));
+  between(last, cell.text.length);
 }
 
 /** Where the table starts in the document (widgets are redrawn whenever that changes). */
@@ -310,6 +350,8 @@ function startEdit(view: EditorView, wrap: HTMLElement, row: number, col: number
     state: EditorState.create({
       doc: unescapePipes(original),
       extensions: [
+        // Enter and Escape finish a link's address before they leave the cell.
+        revealKeymap,
         Prec.highest(
           keymap.of([
             {
@@ -343,7 +385,12 @@ function startEdit(view: EditorView, wrap: HTMLElement, row: number, col: number
             },
           ]),
         ),
+        // Formats that take whole lines don't go in a cell (nor may their keys do something else there).
+        Prec.high(keymap.of(['Mod-Shift-k', 'Mod-Shift-q', 'Mod-Shift-x', 'Mod-Shift-]', 'Mod-Shift-[', 'Mod-t'].map((key) => ({ key, run: () => true })))),
         inlineEditorExtensions(opts),
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged || u.selectionSet || u.focusChanged || u.transactions.length) opts.onCursor?.();
+        }),
         EditorView.lineWrapping,
         EditorView.domEventHandlers({
           blur: () => {
@@ -386,6 +433,7 @@ function finishEdit(view: EditorView, wrap: HTMLElement, opts: NoteEditorOptions
       fillCell(td, cell ?? { text: '', from: -1 }, view, opts);
     }
     wrap.classList.remove('editing');
+    opts.onCursor?.();
     if (next) startEdit(view, wrap, next.row, next.col, opts, next.select);
     return;
   }
@@ -395,6 +443,7 @@ function finishEdit(view: EditorView, wrap: HTMLElement, opts: NoteEditorOptions
     return changeTable(view, wrap, opts, null, next);
   }
   e.editor.destroy();
+  opts.onCursor?.();
   pendingFocus = next ? { view, from: t.from, ...next } : null;
   dispatchThenFocus(view, { changes: { from: cell.from, to: cell.from + cell.text.length, insert: text }, userEvent: 'input.table' });
 }

@@ -102,10 +102,21 @@ files is refused rather than written into.
 - Formatting works from the note's structure: italic on bold text keeps the bold; un-bolding part
   of a phrase leaves the rest bold; with the cursor inside formatted text the button removes it;
   each line of a selection is formatted separately, after its bullet; a link's text can be
-  formatted without breaking the link.
+  formatted without breaking the link. With nothing selected, a format button lights and applies
+  to what is typed next (spaces between words included) until it is pressed again or the cursor
+  moves; at the end of formatted text it ends the formatting there.
 - Lists change kind in place and keep their indent; the same button again removes the list.
-  **Tab** nests a list item and **Shift+Tab** brings it back. A heading inside a quote or list
-  keeps the quote or bullet.
+  **Tab** nests a list item under the one before it and **Shift+Tab** brings it back, with
+  everything under it; the first item of a list has nothing to go under, so it stays. Numbers go
+  on from the item above and count again after a change. A heading inside a quote or list keeps
+  the quote or bullet; a heading and a checkbox replace each other (markdown can't have both).
+- Formats never leave markup showing (`scripts/test-formats.mjs`): over a mixed selection, bold and
+  the like go on each cell of a table, and headings and lists leave tables, code blocks and rules
+  alone; a quote takes them whole. A code block, table or rule goes under the cursor's line, inside
+  the same quote or list item. In a code block or table cell, the buttons that don't apply there
+  are greyed out and say why. While a cell is edited the toolbar works on that cell.
+- **Web link** (Ctrl+K) links the selected text and shows its address to type; Enter or Esc
+  finishes. On a link it shows that link's address.
 - **Pictures**: paste or drop a picture (screenshot, copied image, image file) and it is saved as
   a new file under `/images/<note name>/` and shown at the cursor; nothing existing is replaced.
   When the clipboard also holds text (cells copied from a spreadsheet), the text is pasted. A

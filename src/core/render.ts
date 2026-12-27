@@ -154,7 +154,8 @@ export function renderMarkdown(md: string, opts: RenderOptions): string {
         return l && r ? 'center' : r ? 'right' : l ? 'left' : null;
       });
 
-  const blocks = (nodes: SyntaxNode[]): string => nodes.map(renderBlock).join('\n');
+  // A quote's ">" can stand between the pieces of anything in it (a list's items, say).
+  const blocks = (nodes: SyntaxNode[]): string => nodes.filter((n) => n.name !== 'QuoteMark').map(renderBlock).join('\n');
 
   const renderBlock = (node: SyntaxNode): string => {
     switch (node.name) {
@@ -193,14 +194,15 @@ export function renderMarkdown(md: string, opts: RenderOptions): string {
         return `<ol${start && start !== 1 ? ` start="${start}"` : ''}>${blocks(kids(node))}</ol>`;
       }
       case 'ListItem': {
-        const inner = kids(node).filter((c) => c.name !== 'ListMark');
+        const inner = kids(node).filter((c) => c.name !== 'ListMark' && c.name !== 'QuoteMark');
         const task = inner.find((c) => c.name === 'Task');
         if (task) {
           const marker = kids(task).find((c) => c.name === 'TaskMarker');
           const done = marker ? /x/i.test(md.slice(marker.from, marker.to)) : false;
           const from = marker ? marker.to : task.from;
           const body = inline(task, from, task.to).trim();
-          return `<li class="task"><input type="checkbox" disabled${done ? ' checked' : ''}> ${body}</li>`;
+          const under = blocks(inner.filter((c) => c !== task));
+          return `<li class="task"><input type="checkbox" disabled${done ? ' checked' : ''}> ${body}${under && '\n' + under}</li>`;
         }
         // A tight item (one paragraph) reads better without the paragraph's spacing.
         if (inner.length === 1 && inner[0].name === 'Paragraph') return `<li>${inline(inner[0], inner[0].from, inner[0].to).trim()}</li>`;
@@ -221,15 +223,17 @@ export function renderMarkdown(md: string, opts: RenderOptions): string {
         const rows = kids(node);
         const delim = rows.find((r) => r.name === 'TableDelimiter' && md.slice(r.from, r.to).includes('-'));
         const align = delim ? alignments(delim) : [];
-        const cell = (c: SyntaxNode, i: number, tag: 'th' | 'td') => {
+        const cell = (c: SyntaxNode | null, i: number, tag: 'th' | 'td') => {
           const a = align[i] ? ` style="text-align:${align[i]}"` : '';
-          return `<${tag}${a}>${inline(c, c.from, c.to).trim()}</${tag}>`;
+          // "\\|" is a bar in a cell's text, in code too.
+          return `<${tag}${a}>${c ? inline(c, c.from, c.to).trim().replace(/\\\|/g, '|') : ''}</${tag}>`;
         };
-        const row = (r: SyntaxNode, tag: 'th' | 'td') =>
-          `<tr>${kids(r)
-            .filter((c) => c.name === 'TableCell')
-            .map((c, i) => cell(c, i, tag))
-            .join('')}</tr>`;
+        // An empty cell has no node of its own: it is told by the bars either side.
+        const cells = (r: SyntaxNode) =>
+          kids(r).flatMap((c, k, all): (SyntaxNode | null)[] =>
+            c.name === 'TableCell' ? [c] : c.name === 'TableDelimiter' && all[k - 1]?.name === 'TableDelimiter' ? [null] : [],
+          );
+        const row = (r: SyntaxNode, tag: 'th' | 'td') => `<tr>${cells(r).map((c, i) => cell(c, i, tag)).join('')}</tr>`;
         const head = rows.find((r) => r.name === 'TableHeader');
         const body = rows.filter((r) => r.name === 'TableRow');
         return `<table>${head ? `<thead>${row(head, 'th')}</thead>` : ''}<tbody>${body.map((r) => row(r, 'td')).join('')}</tbody></table>`;

@@ -16,8 +16,8 @@ import {
   flashLine,
   flashRange,
   formatState,
-  insertBlock,
   insertLink,
+  insertRule,
   refreshEffect,
   setAttention,
   setHeading,
@@ -28,7 +28,7 @@ import {
   type FormatState,
   type NoteEditorOptions,
 } from './editor';
-import { insertTable } from './tables';
+import { cellEditor, insertTable } from './tables';
 import { setEditorZoom, ZoomControl } from '../zoom';
 import { isCanvas, newCanvas, parseCanvas, serializeCanvas } from '../../core/canvas';
 import { addNoteId, joinNoteId, readNoteId, splitNoteId } from '../../core/noteid';
@@ -194,7 +194,9 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
   /** What applies at the cursor of the note in front, for the toolbar. */
   const [fmt, setFmt] = useState<FormatState>(NO_FORMAT);
   const showFormat = (v: EditorView | null | undefined) => {
-    const next = v ? formatState(v.state) : NO_FORMAT;
+    // While a table cell is edited, the toolbar is for the text in it.
+    const cell = v && cellEditor(v);
+    const next = cell ? { ...formatState(cell.state), heading: 0, list: null, quote: false, codeBlock: false, text: true, blocks: false } : v ? formatState(v.state) : NO_FORMAT;
     setFmt((old) => ((Object.keys(next) as (keyof FormatState)[]).every((k) => old[k] === next[k]) ? old : next));
   };
 
@@ -815,7 +817,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
   const activeIsFlow = !!active && isCanvas(active);
   const run = (fn: (v: EditorView) => unknown) => () => {
     const v = view();
-    if (v) fn(v);
+    if (v) fn(cellEditor(v) ?? v);
   };
 
   const tool = (icon: IconName, title: string, fn: (v: EditorView) => unknown, on = false, disabled = false) => (
@@ -823,6 +825,26 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       <Icon name={icon} />
     </button>
   );
+
+  /**
+   * A format's button. One that doesn't apply where the cursor is says so and does nothing. It isn't
+   * `disabled`: a click on that would leave the table cell being edited.
+   */
+  const format = (icon: IconName, title: string, fn: (v: EditorView) => unknown, on: boolean, needs: 'text' | 'blocks' | 'both') => {
+    const why = needs !== 'text' && !fmt.blocks ? 'not in a table cell' : needs !== 'blocks' && !fmt.text ? 'not in a code block' : '';
+    return (
+      <button
+        className={'icon' + (on ? ' active' : '')}
+        aria-pressed={on}
+        aria-disabled={!!why}
+        title={why ? `${title} · ${why}` : title}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={why ? undefined : run(fn)}
+      >
+        <Icon name={icon} />
+      </button>
+    );
+  };
 
   return (
     <div className="pane" style={{ flex: 1 }}>
@@ -884,7 +906,8 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       </div>
       <div className="toolbar" style={{ display: activeIsFlow ? 'none' : undefined }}>
         <select
-          title="Paragraph style"
+          title={fmt.blocks && fmt.text ? 'Paragraph style' : `Paragraph style · not in a ${fmt.blocks ? 'code block' : 'table cell'}`}
+          disabled={!fmt.blocks || !fmt.text}
           value={fmt.heading}
           onChange={(e) => {
             const v = view();
@@ -895,20 +918,19 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
           {[1, 2, 3, 4, 5, 6].map((l) => <option key={l} value={l}>Heading {l}</option>)}
         </select>
         <div className="sep" />
-        {tool('bold', 'Bold (Ctrl+B)', (v) => toggleWrap(v, '**'), fmt.bold)}
-        {tool('italic', 'Italic (Ctrl+I)', (v) => toggleWrap(v, '*'), fmt.italic)}
-        {tool('strike', 'Strikethrough (Alt+Shift+5)', (v) => toggleWrap(v, '~~'), fmt.strike)}
-        {tool('inlineCode', 'Inline code (Ctrl+E)', (v) => toggleWrap(v, '`'), fmt.code)}
-        {tool('codeBlock', 'Code block (Ctrl+Shift+K)', (v) => toggleCodeBlock(v), fmt.codeBlock)}
+        {format('bold', 'Bold (Ctrl+B)', (v) => toggleWrap(v, '**'), fmt.bold, 'text')}
+        {format('italic', 'Italic (Ctrl+I)', (v) => toggleWrap(v, '*'), fmt.italic, 'text')}
+        {format('strike', 'Strikethrough (Alt+Shift+5)', (v) => toggleWrap(v, '~~'), fmt.strike, 'text')}
+        {format('inlineCode', 'Inline code (Ctrl+E)', (v) => toggleWrap(v, '`'), fmt.code, 'text')}
+        {format('codeBlock', 'Code block (Ctrl+Shift+K)', (v) => toggleCodeBlock(v), fmt.codeBlock, 'blocks')}
         <div className="sep" />
-        {tool('list', 'Bulleted list (Ctrl+Shift+]) · Tab nests', (v) => toggleLinePrefix(v, '- '), fmt.list === 'bullet')}
-        {tool('numList', 'Numbered list (Ctrl+Shift+[) · Tab nests', (v) => toggleLinePrefix(v, '1. '), fmt.list === 'number')}
-        {tool('task', 'Task list (Ctrl+Shift+X)', (v) => toggleLinePrefix(v, '- [ ] '), fmt.list === 'task')}
-        {tool('quote', 'Quote (Ctrl+Shift+Q)', (v) => toggleLinePrefix(v, '> '), fmt.quote)}
-        {tool('table', 'Table (Ctrl+T)', (v) => insertTable(v))}
-        {tool('hr', 'Horizontal rule', (v) => insertBlock(v, '---'))}
-        {tool('link', 'Web link (Ctrl+K)', insertLink)}
-        <div className="sep" />
+        {format('list', 'Bulleted list (Ctrl+Shift+]) · Tab nests', (v) => toggleLinePrefix(v, '- '), fmt.list === 'bullet', 'both')}
+        {format('numList', 'Numbered list (Ctrl+Shift+[) · Tab nests', (v) => toggleLinePrefix(v, '1. '), fmt.list === 'number', 'both')}
+        {format('task', 'Task list (Ctrl+Shift+X)', (v) => toggleLinePrefix(v, '- [ ] '), fmt.list === 'task', 'both')}
+        {format('quote', 'Quote (Ctrl+Shift+Q)', (v) => toggleLinePrefix(v, '> '), fmt.quote, 'blocks')}
+        {format('table', 'Table (Ctrl+T)', (v) => insertTable(v), false, 'blocks')}
+        {format('hr', 'Horizontal rule', insertRule, false, 'blocks')}
+        {format('link', 'Web link (Ctrl+K)', insertLink, false, 'text')}
         <div className="sep" />
         <button className="icon" title="Link to a section of a note (Ctrl+Alt+L)" onMouseDown={(e) => e.preventDefault()} onClick={p.onLinkSection}>
           <Icon name="bookmark" />

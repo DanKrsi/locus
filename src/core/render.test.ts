@@ -85,3 +85,11 @@ test('a view of a highlighted area opens the place it shows, drawn or not', () =
   // Not drawn: its name is the link, and it still carries where it goes.
   assert.equal(renderMarkdown(md, attrs), '<p><a href="F:/Book.pdf#page=59&amp;viewrect=72,166,509,228" data-path="/Book.pdf">Book p59</a></p>');
 });
+
+test('lists in quotes, items under a checkbox, and empty or barred table cells come out whole', () => {
+  const flat = (md: string) => html(md).replace(/\n/g, '');
+  assert.equal(flat('> - a\n>   - b\n> - c'), '<blockquote><ul><li><p>a</p><ul><li>b</li></ul></li><li>c</li></ul></blockquote>');
+  assert.equal(flat('- [ ] a\n  - b'), '<ul><li class="task"><input type="checkbox" disabled> a<ul><li>b</li></ul></li></ul>');
+  assert.equal(flat('| h | i |\n| --- | --- |\n|  | x |\n| y |  |'), '<table><thead><tr><th>h</th><th>i</th></tr></thead><tbody><tr><td></td><td>x</td></tr><tr><td>y</td><td></td></tr></tbody></table>');
+  assert.equal(flat('| h |\n| --- |\n| `a \\| b` |'), '<table><thead><tr><th>h</th></tr></thead><tbody><tr><td><code>a | b</code></td></tr></tbody></table>');
+});

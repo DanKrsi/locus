@@ -14,6 +14,7 @@ import {
   type ChangeSpec,
   type Extension,
   type Range,
+  type TransactionSpec,
 } from '@codemirror/state';
 import {
   Decoration,
@@ -29,7 +30,7 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewlineAndIndent, isolateHistory, redo, undo } from '@codemirror/commands';
 import { insertNewlineContinueMarkup, markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
+import { HighlightStyle, ensureSyntaxTree, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import type { SyntaxNode } from '@lezer/common';
@@ -39,6 +40,7 @@ import { tableElement, type EmbedContent } from './embeds';
 import { renderedTables } from './tables';
 import { editorZoom } from '../zoom';
 import { nestList, setHeading, toggleCodeBlock, toggleLinePrefix, toggleWrap } from './format';
+import { copyText, pasteText } from './inline';
 
 export { formatState, setHeading, toggleCodeBlock, toggleLinePrefix, toggleWrap, NO_FORMAT, type FormatState } from './format';
 
@@ -1322,6 +1324,7 @@ function livePreview(opts: NoteEditorOptions): Extension {
     // Filters run last to first: the cursor is placed once the formatting is tidied.
     cursorAfterLineMarks,
     keepFormatting,
+    copyWhole,
     // Ahead of the markdown keys, so Backspace at the start of a list item takes its bullet away
     // whole (rather than leaving its indent showing).
     Prec.highest(
@@ -1647,6 +1650,50 @@ function wasNumbered(state: EditorState, pos: number): boolean {
 const HAND_EDIT = ['input.type', 'input.paste', 'input.drop', 'delete', 'move.drop'];
 
 /**
+ * Formatted text pasted or dropped in one place: its formatting and that of the text around it are
+ * written as one, so pasting bold into or beside bold leaves no marks showing. Null for other edits.
+ */
+function pasteFormatted(tr: Transaction): TransactionSpec | null {
+  if (tr.annotation(safeEdit) || !(tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop'))) return null;
+  const start = tr.startState;
+  const edits: { from: number; to: number; insert: string }[] = [];
+  tr.changes.iterChanges((from, to, _a, _b, inserted) => edits.push({ from, to, insert: inserted.toString() }));
+  if (edits.length !== 1 || !edits[0].insert) return null;
+  const { insert } = edits[0];
+  let { from, to } = edits[0];
+  if (to > from) {
+    const gone = safeDeletion(start, from, to);
+    if (gone.length) [from, to] = [gone[0].from, gone[gone.length - 1].to];
+  }
+  const tree = ensureSyntaxTree(start, start.doc.length, 200) ?? syntaxTree(start);
+  const edit = pasteText(tree, markdownLanguage.parser.parse(insert), (a, b) => start.sliceDoc(a, b), start.doc.length, from, to, insert);
+  if (!edit) return null;
+  let changes = start.changes({ from: edit.from, to: edit.to, insert: edit.insert });
+  let cursor = edit.cursor;
+  const doc = changes.apply(start.doc);
+  const numbers = renumberAfter(start, changes, doc);
+  if (numbers.length) {
+    const set = ChangeSet.of(numbers, doc.length);
+    changes = changes.compose(set);
+    cursor = set.mapPos(cursor, -1);
+  }
+  return {
+    changes,
+    selection: { anchor: cursor },
+    effects: tr.effects,
+    scrollIntoView: tr.scrollIntoView,
+    annotations: [Transaction.userEvent.of(tr.annotation(Transaction.userEvent)!), safeEdit.of(true)],
+  };
+}
+
+/** Copy, cut and drag take whole formatting: marks the selection cut through are put back in. */
+const copyWhole = EditorView.clipboardOutputFilter.of((text, state) => {
+  const r = state.selection.main;
+  if (state.selection.ranges.length > 1 || r.empty || text !== state.sliceDoc(r.from, r.to)) return text;
+  return copyText(ensureSyntaxTree(state, Math.min(state.doc.length, r.to + 1), 200) ?? syntaxTree(state), (a, b) => state.sliceDoc(a, b), r.from, r.to);
+});
+
+/**
  * Keeps formatting whole whatever the edit: text taken away by typing over a selection, pasting,
  * cutting or deleting a word goes the way Backspace takes it (markup only partly selected stays),
  * and then what the edit touched is tidied (see tidyAfter).
@@ -1655,6 +1702,8 @@ const keepFormatting = EditorState.transactionFilter.of((tr) => {
   const start = tr.startState;
   if (!tr.docChanged || start.readOnly || start.field(renameField, false)) return tr;
   if (!HAND_EDIT.some((e) => tr.isUserEvent(e)) || tr.isUserEvent('input.type.compose')) return tr;
+  const pasted = pasteFormatted(tr);
+  if (pasted) return pasted;
   let changes = tr.changes;
   let selection: EditorSelection | undefined = tr.selection;
   if (!tr.annotation(safeEdit)) {

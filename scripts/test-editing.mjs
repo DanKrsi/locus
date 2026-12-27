@@ -8,14 +8,14 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 const repo = resolve(import.meta.dirname, '..');
-const out = join(repo, 'test-output-editing', process.env.CLIP ? 'clip' : process.env.SHARD ? `shard-${process.env.SHARD.replace('/', '-')}` : 'run');
+const out = join(repo, 'test-output-editing', `${process.env.CLIP ? 'clip' : 'run'}-${(process.env.SHARD ?? '0/1').replace('/', '-')}`);
 const userData = join(out, 'user-data');
 const workspace = resolve(repo, '..', 'locus-test-workspace');
 const filter = process.argv[2];
 // SHARD=k/n runs every n-th sample starting at k, so several copies can run side by side.
 const [shard, shards] = (process.env.SHARD ?? '0/1').split('/').map(Number);
-// The clipboard is shared by every copy: cut and paste run only in one of their own (CLIP=1),
-// or in a run that isn't split up.
+// Cut and paste run in copies of their own (CLIP=1, which can be split up too), or in a run that
+// isn't split up. They use a clipboard made for each edit, not the computer's.
 const ONLY_CLIP = !!process.env.CLIP;
 const NO_CLIP = !!process.env.SHARD && !ONLY_CLIP;
 
@@ -65,7 +65,7 @@ const SYMBOLS = ['[', ']'];
 await rm(out, { recursive: true, force: true });
 await mkdir(userData, { recursive: true });
 await writeFile(join(userData, 'settings.json'), JSON.stringify({ claudeOffered: 'skip', recentWorkspaces: [workspace], dark: 'light' }));
-const labNote = `edit-lab-${ONLY_CLIP ? 'clip' : shard}`;
+const labNote = `edit-lab-${ONLY_CLIP ? 'clip-' : ''}${shard}`;
 await writeFile(join(workspace, 'notes', `${labNote}.md`), 'Editing lab\n');
 
 const app = await electron.launch({ args: [repo], env: { ...process.env, LOCUS_USER_DATA: userData } });
@@ -133,6 +133,11 @@ await win.evaluate(() => {
         doc: v.state.doc.toString(),
         head: v.state.selection.main.head,
       };
+    },
+    clip(type, text) {
+      const clipboardData = new DataTransfer();
+      if (text) clipboardData.setData('text/plain', text);
+      view().contentDOM.dispatchEvent(new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }));
     },
     head: () => view().state.selection.main.head,
     len: () => view().state.doc.length,
@@ -232,7 +237,8 @@ async function attempt(doc, anchor, head, what, keys, expect, undo = true) {
   await lab.set(doc, anchor, head);
   const base = await lab.shown();
   for (const k of keys) {
-    if (k.type) await win.keyboard.type(k.type);
+    if (k.clip) await win.evaluate(([type, text]) => window.__lab.clip(type, text), k.clip);
+    else if (k.type) await win.keyboard.type(k.type);
     else await win.keyboard.press(k);
   }
   const after = await lab.shown();
@@ -301,9 +307,8 @@ for (const [index, doc] of DOCS.entries()) {
     const [va, vb] = [shownAt.get(p), shownAt.get(q)];
     if (va === vb) continue;
     if (!NO_CLIP) {
-      await attempt(doc, p, q, `cut ${at}`, ['Control+X'], (b, a) => check(b, a, va, vb, '', va));
-      await app.evaluate(({ clipboard }) => clipboard.writeText('P'));
-      await attempt(doc, p, q, `paste over ${at}`, ['Control+V'], (b, a) => check(b, a, va, vb, 'P', va + 1));
+      await attempt(doc, p, q, `cut ${at}`, [{ clip: ['cut'] }], (b, a) => check(b, a, va, vb, '', va));
+      await attempt(doc, p, q, `paste over ${at}`, [{ clip: ['paste', 'P'] }], (b, a) => check(b, a, va, vb, 'P', va + 1));
     }
     if (ONLY_CLIP) continue;
     await attempt(doc, p, q, `Backspace over ${at}`, ['Backspace'], (b, a) => check(b, a, va, vb, '', va));

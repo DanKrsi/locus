@@ -6,11 +6,13 @@ import type { EditorView } from '@codemirror/view';
 import { redoDepth, undoDepth } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { SyntaxNode } from '@lezer/common';
+import { BOLD, CODE, ITALIC, STRIKE, inlineMarks, inlineRegion, inlineTokens } from './inline.ts';
 
 export type InlineMark = '**' | '*' | '~~' | '`';
 export type LinePrefix = '- ' | '1. ' | '- [ ] ' | '> ';
 
 const NODE_OF: Record<InlineMark, string> = { '**': 'StrongEmphasis', '*': 'Emphasis', '~~': 'Strikethrough', '`': 'InlineCode' };
+const BIT_OF: Record<InlineMark, number> = { '**': BOLD, '*': ITALIC, '~~': STRIKE, '`': CODE };
 
 /** What applies at the cursor: drives which toolbar buttons are lit. */
 export interface FormatState {
@@ -46,7 +48,8 @@ function enclosing(state: EditorState, from: number, to: number, name: string): 
 
 export function formatState(state: EditorState): FormatState {
   const r = state.selection.main;
-  const inside = (mark: InlineMark) => !!enclosing(state, r.from, r.to, NODE_OF[mark]);
+  // A very long selection isn't read through on every cursor move.
+  const inside = (mark: InlineMark) => (r.empty || r.to - r.from > 5000 ? !!enclosing(state, r.from, r.to, NODE_OF[mark]) : covered(state, r.from, r.to, mark));
   const line = state.doc.lineAt(r.head);
   const text = line.text;
   const m = text.match(BLOCK_PREFIX)!;
@@ -80,70 +83,74 @@ function segments(state: EditorState, from: number, to: number): { from: number;
   return out;
 }
 
-/** Bold, italic, strikethrough or inline code on the selection (or at the cursor). */
+const treeTo = (state: EditorState, to: number) => ensureSyntaxTree(state, Math.min(state.doc.length, to + 1), 100) ?? syntaxTree(state);
+
+/** Whether everything selected has the format, in one piece or several. */
+function covered(state: EditorState, from: number, to: number, mark: InlineMark): boolean {
+  const segs = segments(state, from, to);
+  const text = (a: number, b: number) => state.sliceDoc(a, b);
+  const tree = treeTo(state, to);
+  let any = false;
+  for (const s of segs) {
+    const region = inlineRegion(tree, text, s.from, s.to);
+    for (const t of inlineTokens(tree, text, region.from, region.to)) {
+      if (t.kind !== 'text' || t.to <= s.from || t.from >= s.to) continue;
+      if (!(t.style & BIT_OF[mark])) return false;
+      any = true;
+    }
+  }
+  return any;
+}
+
+/** The changes that put the format on the given pieces of text, or take it off them. */
+function restyle(state: EditorState, segs: { from: number; to: number }[], bit: number, on: boolean): { from: number; to: number; insert: string }[] {
+  const text = (a: number, b: number) => state.sliceDoc(a, b);
+  const tree = treeTo(state, segs[segs.length - 1].to);
+  // Pieces that touch the same formatting are written again together.
+  const regions: { from: number; to: number }[] = [];
+  for (const s of segs) {
+    const r = inlineRegion(tree, text, s.from, s.to);
+    const last = regions[regions.length - 1];
+    if (last && r.from <= last.to) last.to = Math.max(last.to, r.to);
+    else regions.push(r);
+  }
+  const changes: { from: number; to: number; insert: string }[] = [];
+  for (const r of regions) {
+    const tokens = inlineTokens(tree, text, r.from, r.to);
+    for (const t of tokens)
+      if ((t.kind === 'text' || t.kind === 'space') && segs.some((s) => t.from < s.to && t.to > s.from)) t.style = on ? t.style | bit : t.style & ~bit;
+    const marks = inlineMarks(tokens, text(Math.max(0, r.from - 1), r.from), text(r.to, Math.min(state.doc.length, r.to + 1)));
+    marks.forEach((insert, i) => {
+      const from = i ? tokens[i - 1].to : r.from;
+      const to = i < tokens.length ? tokens[i].from : r.to;
+      if (text(from, to) !== insert) changes.push({ from, to, insert });
+    });
+  }
+  return changes;
+}
+
+/**
+ * Bold, italic, strikethrough or inline code on the selection (or at the cursor). When all of the
+ * selection has it already it comes off all of it; otherwise it goes on all of it.
+ */
 export function toggleWrap(view: EditorView, mark: InlineMark) {
   const state = view.state;
-  const name = NODE_OF[mark];
+  const bit = BIT_OF[mark];
   view.dispatch(
     state.changeByRange((r) => {
-      const changes: ChangeSpec[] = [];
-      let segs = segments(state, r.from, r.to);
-      const remove = segs.length > 0 && segs.every((s) => enclosing(state, s.from, s.to, name));
-      if (remove) {
-        // Lines that share one pair of marks are un-formatted as one piece.
-        segs = segs.reduce<typeof segs>((out, s) => {
-          const last = out[out.length - 1];
-          if (last && enclosing(state, last.from, s.to, name)) last.to = s.to;
-          else out.push({ ...s });
-          return out;
-        }, []);
+      if (r.empty) {
+        let node = enclosing(state, r.from, r.to, NODE_OF[mark]);
+        if (!node) return { changes: { from: r.from, insert: mark + mark }, range: EditorSelection.cursor(r.from + mark.length) };
+        for (let n = node.parent; n; n = n.parent) if (n.name === node.name) node = n;
+        const set = state.changes(restyle(state, [{ from: node.from, to: node.to }], bit, false));
+        return { changes: set, range: EditorSelection.cursor(set.mapPos(r.from, 1)) };
       }
-      let cursor: number | null = null;
-      for (const s of segs) {
-        const node = enclosing(state, s.from, s.to, name);
-        if (remove && node) {
-          const open = node.firstChild!;
-          const close = node.lastChild!;
-          let a = Math.max(s.from, open.to);
-          let b = Math.min(s.to, close.from);
-          // Other marks between the selection and this node's own marks (bold inside italic) don't count as text.
-          const atStart = /^[*_~`]*$/.test(state.sliceDoc(open.to, a));
-          const atEnd = /^[*_~`]*$/.test(state.sliceDoc(b, close.from));
-          if (a >= b || (atStart && atEnd)) {
-            // The cursor is in it, or all of it is selected: take the marks away.
-            changes.push({ from: open.from, to: open.to }, { from: close.from, to: close.to });
-          } else {
-            // Part of it: end the formatting before the selection and start it again after. A mark
-            // must touch the word it belongs to, so spaces stay outside.
-            while (a > open.to && /\s/.test(state.sliceDoc(a - 1, a))) a--;
-            while (b < close.from && /\s/.test(state.sliceDoc(b, b + 1))) b++;
-            if (atStart) changes.push({ from: open.from, to: open.to });
-            else changes.push({ from: a, insert: mark });
-            if (atEnd) changes.push({ from: close.from, to: close.to });
-            else changes.push({ from: b, insert: mark });
-          }
-        } else if (!remove && !node) {
-          if (s.from === s.to) {
-            changes.push({ from: s.from, insert: mark + mark });
-            cursor = s.from;
-          } else {
-            // Formatting of the same kind already inside the selection is merged into the new one.
-            syntaxTree(state).iterate({
-              from: s.from,
-              to: s.to,
-              enter: (n) => {
-                if (n.name !== name || n.from < s.from || n.to > s.to) return;
-                const inner = n.node;
-                changes.push({ from: inner.firstChild!.from, to: inner.firstChild!.to }, { from: inner.lastChild!.from, to: inner.lastChild!.to });
-              },
-            });
-            changes.push({ from: s.from, insert: mark }, { from: s.to, insert: mark });
-          }
-        }
-      }
+      const segs = segments(state, r.from, r.to);
+      if (!segs.length) return { range: r };
+      let changes = covered(state, r.from, r.to, mark) ? [] : restyle(state, segs, bit, true);
+      if (!changes.length) changes = restyle(state, segs, bit, false);
       const set = state.changes(changes);
-      const range = cursor !== null ? EditorSelection.cursor(set.mapPos(cursor, -1) + mark.length) : EditorSelection.range(set.mapPos(r.anchor, r.anchor <= r.head ? 1 : -1), set.mapPos(r.head, r.head < r.anchor ? 1 : -1));
-      return { changes: set, range };
+      return { changes: set, range: EditorSelection.range(set.mapPos(r.anchor, r.anchor <= r.head ? 1 : -1), set.mapPos(r.head, r.head < r.anchor ? 1 : -1)) };
     }),
   );
   view.focus();

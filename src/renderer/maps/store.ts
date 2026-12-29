@@ -38,6 +38,10 @@ export interface MapState {
   scope: Scope;
   labels: string[];
   mode: LabelMode;
+  /** Escape put everything back to normal: the item open in the editor doesn't stand out either. */
+  cleared: boolean;
+  /** Pins, areas and routes are switched off, leaving the bare map. */
+  hidden: boolean;
   /** Pins picked out with Ctrl or Shift, to cite or label together. */
   selected: string[];
   placing: Placing;
@@ -56,7 +60,7 @@ export interface MapState {
 }
 
 const blank = (): MapState => ({
-  entries: [], unreadable: [], loaded: false, target: null, scope: 'this', labels: [], mode: 'any', selected: [], placing: null,
+  entries: [], unreadable: [], loaded: false, target: null, scope: 'this', labels: [], mode: 'any', cleared: false, hidden: false, selected: [], placing: null,
   editing: null, editorOpen: false, view: null, citations: [], note: null, working: [], error: null, asking: null,
 });
 
@@ -87,6 +91,8 @@ let generation = 0;
 // ---------- Reading and writing ----------
 
 interface Pending {
+  /** How often writing it has failed. */
+  tries?: number;
   patch: Record<string, unknown>;
   baseNotes?: string;
   timer: number;
@@ -160,11 +166,13 @@ const writeNow = (id: string): Promise<unknown> => {
       set({ entries: state.entries.map((x) => (x.id === id ? { ...x, item: merged(saved.item, pending.get(id)?.patch ?? {}) } : x)), error: null });
     })
     .catch(() => {
-      // Kept, and tried again with the next change.
+      // Kept, and tried again soon: another program may have the file for a moment. Said if that fails too.
       if (mine !== generation) return;
+      const tries = (p.tries ?? 0) + 1;
+      clearTimeout(pending.get(id)?.timer);
       if (p.baseNotes !== undefined) savedNotes.set(id, p.baseNotes);
-      pending.set(id, { ...p, patch: { ...p.patch, ...pending.get(id)?.patch }, timer: 0 });
-      set({ error: `${e.item.name} couldn't be saved. Its file may be open in another program, or was moved.` });
+      pending.set(id, { ...p, patch: { ...p.patch, ...pending.get(id)?.patch }, tries, timer: window.setTimeout(() => void writeNow(id), tries === 1 ? 700 : 4000) });
+      if (tries === 2) set({ error: `${e.item.name} couldn't be saved. Its file may be open in another program, or was moved.` });
     });
   writing.add(work);
   void work.finally(() => writing.delete(work));
@@ -178,6 +186,7 @@ export function updateItem(id: string, patch: Record<string, unknown>): void {
   const p = pending.get(id);
   if (p) clearTimeout(p.timer);
   pending.set(id, {
+    tries: p?.tries,
     patch: { ...p?.patch, ...patch },
     baseNotes: p?.baseNotes ?? savedNotes.get(id) ?? e.item.notes,
     timer: window.setTimeout(() => void writeNow(id), 500),
@@ -239,7 +248,7 @@ export const targetOf = (e: MapEntry): MapTarget => ({ path: e.path, id: e.id.st
 
 /** Flies the map to what a link (or a card's label) points at. */
 export function showTarget(t: MapTarget | null, card?: string): void {
-  set({ target: t, labels: [], view: { n: ++views, ids: targetItems(state.entries, t).map((e) => e.id), card } });
+  set({ target: t, labels: [], cleared: false, hidden: false, view: { n: ++views, ids: targetItems(state.entries, t).map((e) => e.id), card } });
 }
 
 export const frame = (v: Omit<NonNullable<MapState['view']>, 'n'>) => set({ view: { n: ++views, ...v } });
@@ -257,7 +266,7 @@ export function shown(s: MapState): { main: Set<string>; all: Set<string> } {
     if (s.scope === 'this') more = s.entries.filter(has);
     else more = more.filter(has);
   }
-  if (s.editorOpen && s.editing) main.add(s.editing);
+  if (s.editorOpen && s.editing && !s.cleared) main.add(s.editing);
   // Nothing chosen: everything shows, all of it in full.
   if (s.scope === 'this' && !main.size && !s.labels.length) more = s.entries;
   // Adding stops: every place can be picked.
@@ -394,7 +403,7 @@ export const bridge: MapBridge = {
 export function editItem(id: string): void {
   const e = entryOf(id);
   if (!e) return;
-  set({ editing: id, placing: null, target: targetOf(e) });
+  set({ editing: id, placing: null, target: targetOf(e), cleared: false, hidden: false });
   bridge.openEditor();
   bridge.openMap();
   frame({ ids: [id] });

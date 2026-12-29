@@ -402,16 +402,23 @@ One map per workspace: places, areas and routes, each a small `.mapitem` file in
   never opens a second tab, and touring works the same way. An empty label or a deleted item says so.
 - **Pin card**: picture, words, labels, files (open in the viewer), Cited in (its own links, and
   those through a label; each goes to the line), Cite in note, Edit, Google Maps. The map moves if
-  the card would run over its edge.
+  the card would run over its edge. Drag any edge or corner to resize it: more room shows all of its
+  notes and pictures. The next card opens at the usual size.
+  Click a picture to fill the map with it; click again, or Escape, to go back.
 - **Corner button**: Only this (default), This note, Whole workspace; everything beyond the link's own
   target is fainter. Labels switch on and off, any or all of them, and what they show can be cited.
+- **Eye button** beside it: hides every pin, area and route, and brings them back. Following a map link,
+  editing or placing an item, or choosing what to show brings them back too.
+- **Escape** closes what is open on the map (its menus first), then clears the link's target, labels and
+  picked pins, so nothing is fainter. The map stays where it is. The item whose card is open is never faint.
 - **Ctrl+click** pins to pick several; Cite together asks for a label, puts it on each and links to it.
 - **Map items tab** on the left: list with filter and labels, tick several to label them, Rename label
   (updates every item and link). The form saves as you type; notes are the notes editor, with
   citations. Click the map, search, or right-click the map to place something.
 - **Areas** take a region's real border from search, or the frame of what the map shows.
 - **Routes**: a new one brings every place into view, to pick stops from. Stops in order (drag or arrows), each leg by car, foot, flight, or train or bus. Driving and
-  walking follow roads with distance and time; the rest have a typed time.
+  walking follow roads with distance and time; the rest have a typed time. Arrowheads along each leg show
+  which way it goes.
 - Citing while the Map items list is in front goes to the note last in front.
 - The Map tab is not counted out by the tab limit. A file that can't be read is said once, until it is mended.
 - Nothing is written until an item is made. Without a connection the pins still show, and a notice

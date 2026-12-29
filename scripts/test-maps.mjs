@@ -190,6 +190,15 @@ try {
   const wb = await win.locator('.map-wrap').boundingBox();
   check(cb.y >= wb.y && cb.y + cb.height <= wb.y + wb.height && cb.x >= wb.x, 'the whole card is on screen', { cb, wb });
   await shot('3-card');
+  await card.locator('.map-card-pics button').first().click();
+  const bigger = win.locator('.map-big-picture');
+  check(await until(async () => { const b = await bigger.locator('img').boundingBox(); return b.width > wb.width * 0.9 && b.height > wb.height * 0.9; }), 'a click on its picture fills the map with it');
+  await shot('3b-picture');
+  await bigger.click();
+  check(!(await bigger.count()) && (await card.count()) === 1, 'and another click goes back to the card');
+  await card.locator('.map-card-pics button').first().click();
+  await win.keyboard.press('Escape');
+  check(!(await bigger.count()) && (await card.count()) === 1, 'as does Escape, which leaves the card open');
   await card.locator('.map-cited button', { hasText: 'Morning' }).first().click();
   check(await until(() => win.locator('.cm-flash, .cm-flash-line, [class*="flash"]').count()), 'a citation on the card goes to its line in the note');
   const opened = await app.evaluate(({ shell }) => {
@@ -201,8 +210,8 @@ try {
   check(await until(() => app.evaluate(() => globalThis.__urls[0]?.startsWith('https://www.google.com/maps/search/?api=1&query=34.9671'))), 'Google Maps opens at the place', await app.evaluate(() => globalThis.__urls));
 
   // ---------- The corner button ----------
-  await win.keyboard.press('Escape');
-  await win.locator('.map-corner > button').click();
+  await card.locator('.close').click();
+  await win.locator('.map-view-button').click();
   await win.locator('.map-view-menu .seg button', { hasText: 'This note' }).click();
   m = await map();
   check(m.pins['Tokyo Tower'] === 'faint' && m.pins['Fushimi Inari'] === 'full', "This note adds the note's other places, fainter", m.pins);
@@ -215,7 +224,55 @@ try {
   await win.locator('.map-view-menu .seg button', { hasText: 'Workspace' }).click();
   m = await map();
   check(Object.keys(m.pins).length === 3, 'Workspace shows everything', m.pins);
-  await win.locator('.map-corner > button').click();
+  await win.locator('.map-view-button').click();
+
+  // ---------- Escape, the eye button, a bigger card ----------
+  await notes.locator('.tab', { hasText: 'Trip.md' }).click();
+  await follow('Tokyo Tower');
+  m = await map();
+  check(m.pins['Fushimi Inari'] === 'faint' && m.pins['Tokyo Tower'] === 'full', 'a link makes the rest fainter', m.pins);
+  await win.locator('.map-pin[aria-label="Tokyo Tower"]').click();
+  await card.waitFor();
+  await map();
+  const grip = async (dx, dy) => {
+    const g = await win.locator('.map-grip.se').boundingBox();
+    const was = await card.boundingBox();
+    await win.mouse.move(g.x + 8, g.y + 8);
+    await win.mouse.down();
+    await win.mouse.move(g.x + 8 + dx / 2, g.y + 8 + dy / 2);
+    await win.mouse.move(g.x + 8 + dx, g.y + 8 + dy, { steps: 4 });
+    await win.mouse.up();
+    await sleep(400);
+    return { was, now: await card.boundingBox() };
+  };
+  const small = await card.boundingBox();
+  const g1 = await grip(150, 90);
+  check(Math.abs(g1.now.width - g1.was.width - 150) < 3 && Math.abs(g1.now.height - g1.was.height - 90) < 3, 'dragging its corner makes the card bigger', g1);
+  check(Math.abs(g1.now.x - g1.was.x) < 3 && Math.abs(g1.now.y - g1.was.y) < 3, 'and its other corner stays put', g1);
+  await shot('4b-bigger');
+  const g2 = await grip(2000, 2000);
+  check(g2.now.x + g2.now.width <= wb.x + wb.width && g2.now.y + g2.now.height <= wb.y + wb.height, "it can't be dragged off the map", g2);
+  const centre = (await map()).center;
+  await win.keyboard.press('Escape');
+  m = await map();
+  check(!(await card.count()) && Object.keys(m.pins).length === 3 && Object.values(m.pins).every((x) => x === 'full'), 'Escape closes the card and shows everything normally', m.pins);
+  check(near(m.center, centre, 1e-6), 'without moving the map', m.center);
+  await win.locator('.map-pin[aria-label="Tokyo Tower"]').click();
+  await card.waitFor();
+  await map();
+  const again = await card.boundingBox();
+  check(Math.abs(again.width - small.width) < 2 && Math.abs(again.height - small.height) < 2, 'the next card opens small again', { small, again });
+  await win.getByRole('button', { name: 'Hide the pins, areas and routes' }).click();
+  m = await map();
+  check(!Object.keys(m.pins).length && !(await card.count()), 'the eye button hides everything', m.pins);
+  await shot('4c-hidden');
+  await win.getByRole('button', { name: 'Show the pins, areas and routes' }).click();
+  m = await map();
+  check(Object.keys(m.pins).length === 3, 'and brings it back', m.pins);
+  await win.getByRole('button', { name: 'Hide the pins, areas and routes' }).click();
+  await follow('the shrine');
+  m = await map();
+  check(m.pins['Fushimi Inari'] === 'full' && m.pins['Tokyo Tower'] === 'faint', 'following a link brings it back too', m.pins);
 
   // ---------- Cite together ----------
   await notes.locator('.cm-content').first().click();
@@ -322,7 +379,13 @@ try {
   await notes.locator('.map-row', { hasText: 'Day trip' }).click();
   await map();
   if (live) await sleep(2500);
+  const arrows = (mode) => until(() => win.evaluate((x) => document.querySelector('.map-host').map.queryRenderedFeatures({ layers: ['l-arrow'] }).some((f) => f.properties.m === x), mode));
+  check(await arrows('flight'), 'a flight carries arrowheads');
   await shot('9-route');
+  await win.evaluate(() => document.querySelector('.map-host').map.jumpTo({ center: [135.7704, 34.9858], zoom: 12.6 }));
+  check(await arrows('drive'), 'and so does a drive');
+  if (live) await sleep(2500);
+  await shot('9b-drive');
   void n;
 
   // ---------- Renaming a label ----------
@@ -340,6 +403,18 @@ try {
   await win.locator('.map-name').fill('Tokyo Skytree');
   await win.keyboard.press('Enter');
   check(await until(async () => new RegExp(`\\[Tokyo Skytree\\]\\(</maps/Tokyo Skytree\\.mapitem#id=${ids.tower}>\\)`).test(await note())), 'renaming an item updates its links and their words', await note());
+
+  // Written to by its old name, before the page has heard of the new one.
+  const late = await win.evaluate(async () => {
+    const api = window.api;
+    const e = await api.createMapItem({ type: 'place', name: 'Before', icon: 'pin', color: '#1f5c45', labels: [], notes: '', pictures: [], files: [] });
+    const renaming = api.renameMapItem(e.path, 'After', 'Before');
+    const saved = await api.updateMapItem(e.path, { labels: ['late'] }).catch((x) => String(x));
+    await renaming;
+    const again = await api.updateMapItem(e.path, { icon: 'star' }).catch((x) => String(x));
+    return [saved.path, again.path, again.item?.labels];
+  });
+  check(JSON.stringify(late) === '["/maps/After.mapitem","/maps/After.mapitem",["late"]]', 'a change made while an item is being renamed lands in its new file', late);
 
   // ---------- Exports ----------
   const dir = out.replace(/\\/g, '/');
@@ -379,6 +454,8 @@ try {
   await win.reload();
   check(await until(() => docs.locator('.tab', { hasText: 'Map' }).count()), 'the map tab comes back the next time');
   check(await until(() => notes.locator('.tab', { hasText: 'Map items' }).count()), 'and so does the Map items tab');
+  if (failures) console.log('window closed:', win.isClosed(), await win.evaluate(() => document.body.innerText.slice(0, 400)).catch(String), await readFile(join(userData, 'settings.json'), 'utf8').catch(String));
+  await shot('11-restart').catch(() => undefined);
   check(!errors.length, 'no errors in the window', errors);
 } catch (e) {
   failures++;

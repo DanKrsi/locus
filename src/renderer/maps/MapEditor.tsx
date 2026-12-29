@@ -103,7 +103,7 @@ function ItemList() {
               Remove “{only}”
             </button>
           )}
-          <button className="outline" onClick={() => { setMap({ selected: chosen, target: null }); bridge.openMap(); frame({ ids: chosen }); }}><Icon name="map" size={14} /> Show on map</button>
+          <button className="outline" onClick={() => { setMap({ selected: chosen, target: null, hidden: false }); bridge.openMap(); frame({ ids: chosen }); }}><Icon name="map" size={14} /> Show on map</button>
         </div>
       )}
       <div className="map-scroll">

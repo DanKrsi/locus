@@ -4,7 +4,7 @@ import type GeoJSON from 'geojson';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { allLabels, googleMapsUrl, itemPoints, matchLabels, routeText, whenText, type LngLat, type MapEntry } from '../../core/mapitem';
 import type { MapPlace } from '../../shared/api';
 import { api } from '../api';
@@ -34,6 +34,11 @@ export default function MapView({ visible }: { visible: boolean }) {
   const [card, setCard] = useState<Card>(null);
   const [menu, setMenu] = useState<LngLat | null>(null);
   const [viewOpen, setViewOpen] = useState(false);
+  /** A picture of the card's item, made as big as the map. */
+  const [big, setBig] = useState<string | null>(null);
+  useEffect(() => setBig(null), [card?.id]);
+  const popups = useRef({ menu, viewOpen, big });
+  popups.current = { menu, viewOpen, big };
   const cardRef = useRef(setCard);
   cardRef.current = setCard;
 
@@ -92,7 +97,13 @@ export default function MapView({ visible }: { visible: boolean }) {
     };
   }, []);
 
-  const show = useMemo(() => shown(s), [s]);
+  /** The item whose card is open shows in full, whatever stands out around it. */
+  const open = card?.id;
+  const show = useMemo(() => {
+    if (s.hidden) return { main: new Set<string>(), all: new Set<string>() };
+    const { main, all } = shown(s);
+    return open && main.size && all.has(open) ? { main: new Set([...main, open]), all } : { main, all };
+  }, [s, open]);
 
   // ---------- Items ----------
 
@@ -174,7 +185,10 @@ export default function MapView({ visible }: { visible: boolean }) {
   useEffect(() => {
     const c = mapRef.current?.getCanvas();
     if (c) c.style.cursor = s.placing ? 'crosshair' : '';
-    if (s.placing) setCard(null);
+    if (s.placing) {
+      setCard(null);
+      if (mapState().hidden) setMap({ hidden: false });
+    }
   }, [s.placing]);
 
   // ---------- Moving there ----------
@@ -206,15 +220,32 @@ export default function MapView({ visible }: { visible: boolean }) {
 
   useEffect(() => {
     if (!visible) return;
+    // Something in front of the map takes Escape for itself, and may be gone by the time it gets here.
+    let taken = false;
+    const before = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') taken = !!document.querySelector('.backdrop, .context-menu, .tour-bar');
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || mapState().asking) return;
-      if (mapState().placing) setMap({ placing: null });
-      setCard(null);
+      if (e.key !== 'Escape' || taken || e.defaultPrevented || mapState().asking) return;
+      const t = e.target instanceof Element ? e.target : null;
+      if (t?.closest('.claude-panel')) return;
+      const { menu, viewOpen, big } = popups.current;
+      if (big) return setBig(null);
       setMenu(null);
       setViewOpen(false);
+      if (mapState().placing) return setMap({ placing: null });
+      if (menu || viewOpen) return;
+      setCard(null);
+      // In a box being typed in, Escape is about that box. The note is not one: a link there was just clicked.
+      if (t?.closest('input, textarea, select')) return;
+      setMap({ target: null, labels: [], selected: [], cleared: true });
     };
+    window.addEventListener('keydown', before, true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', before, true);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [visible]);
 
   const entry = card ? entryOf(card.id) : undefined;
@@ -229,7 +260,7 @@ export default function MapView({ visible }: { visible: boolean }) {
   };
 
   const setView = (patch: Partial<typeof s>) => {
-    setMap(patch);
+    setMap({ ...patch, cleared: false, hidden: false });
     const now = mapState();
     const { all, main } = shown(now);
     const ids = now.labels.length ? now.entries.filter((e) => matchLabels(e.item, now.labels, now.mode)).map((e) => e.id) : now.scope === 'this' && main.size ? [...main] : [...all];
@@ -276,7 +307,7 @@ export default function MapView({ visible }: { visible: boolean }) {
       )}
       {s.error && (
         <div className="notice danger map-failed">
-          <div className="notice-body"><div>{s.error}</div><div className="notice-help">What you typed is kept here, and Locus tries again when you next change it.</div></div>
+          <div className="notice-body"><div>{s.error}</div><div className="notice-help">What you typed is kept here, and Locus keeps trying.</div></div>
           <button className="outline" onClick={() => setMap({ error: null })}>Close</button>
         </div>
       )}
@@ -295,10 +326,24 @@ export default function MapView({ visible }: { visible: boolean }) {
       <div className="map-wrap">
         <div ref={host} className="map-host" />
         <div className="map-corner">
-          <button className="outline" aria-expanded={viewOpen} title="Choose what the map shows" onClick={() => setViewOpen(!viewOpen)}>
-            <Icon name="layers" /> {viewName(s.scope, !!s.target || (s.editorOpen && !!s.editing))}
-            {s.labels.length > 0 && ` · ${s.labels.length} label${s.labels.length > 1 ? 's' : ''}`}
-          </button>
+          <div className="map-corner-buttons">
+            <button
+              className={'outline' + (s.hidden ? ' on' : '')}
+              aria-pressed={s.hidden}
+              aria-label={s.hidden ? 'Show the pins, areas and routes' : 'Hide the pins, areas and routes'}
+              title={s.hidden ? 'Show the pins, areas and routes again' : 'Hide the pins, areas and routes, to see the bare map'}
+              onClick={() => {
+                setCard(null);
+                setMap({ hidden: !s.hidden });
+              }}
+            >
+              <Icon name={s.hidden ? 'eyeOff' : 'eye'} />{s.hidden && ' Hidden'}
+            </button>
+            <button className="outline map-view-button" aria-expanded={viewOpen} title="Choose what the map shows" onClick={() => setViewOpen(!viewOpen)}>
+              <Icon name="layers" /> {viewName(s.scope, !!s.target || (s.editorOpen && !!s.editing && !s.cleared))}
+              {s.labels.length > 0 && ` · ${s.labels.length} label${s.labels.length > 1 ? 's' : ''}`}
+            </button>
+          </div>
           {viewOpen && (
             <div className="popover map-view-menu">
               <div className="lab">Show</div>
@@ -368,7 +413,12 @@ export default function MapView({ visible }: { visible: boolean }) {
             <button onClick={() => setMap({ selected: [] })}>Clear</button>
           </div>
         )}
-        {entry && <Popup map={mapRef} at={card!.at ?? anchor(s.entries, entry)} lift={entry.item.type === 'place' && !card!.at} onClose={() => setCard(null)}><ItemCard entry={entry} onClose={() => setCard(null)} /></Popup>}
+        {entry && <Popup key={entry.id} resizable map={mapRef} at={card!.at ?? anchor(s.entries, entry)} lift={entry.item.type === 'place' && !card!.at} onClose={() => setCard(null)}>{(sized) => <ItemCard entry={entry} sized={sized} onPicture={setBig} onClose={() => setCard(null)} />}</Popup>}
+        {entry && big && (
+          <button className="map-big-picture" title="Click to go back to the map" aria-label="Close the picture" autoFocus onClick={() => setBig(null)}>
+            <Picture path={big} />
+          </button>
+        )}
         {menu && (
           <Popup map={mapRef} at={menu} onClose={() => setMenu(null)}>
             <button className="menu-item" onClick={() => { setMenu(null); void startItem('place', { at: menu }); }}><Icon name="pin" /> Add a place here</button>
@@ -402,12 +452,43 @@ function addLayers(map: maplibregl.Map) {
   line('l-walk', 'walk', 5, [0.1, 1.8]);
   line('l-fly', 'flight', 3, [2, 2]);
   line('l-train', 'train', 3);
+  // Which way it goes. A leg too short for the spacing gets one in its middle.
+  if (!map.hasImage('locus-arrow')) map.addImage('locus-arrow', arrowHead(), { sdf: true });
+  map.addLayer({
+    id: 'l-arrow', type: 'symbol', source: 'legs', filter: ['has', 'm'],
+    layout: { 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-image': 'locus-arrow', 'icon-size': 0.5, 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-padding': 0 },
+    paint: { 'icon-color': ['get', 'c'], 'icon-halo-color': '#fff', 'icon-halo-width': 1.5, 'icon-opacity': ['get', 'o'] },
+  });
   map.addLayer({
     id: 'l-pt', type: 'circle', source: 'legs', filter: ['==', ['geometry-type'], 'Point'],
     paint: { 'circle-radius': 7, 'circle-color': '#fff', 'circle-stroke-color': ['get', 'c'], 'circle-stroke-width': 4, 'circle-opacity': ['get', 'o'], 'circle-stroke-opacity': ['get', 'o'] },
   });
   // Lines are thin: this one is easy to click.
   map.addLayer({ id: 'l-hit', type: 'line', source: 'legs', paint: { 'line-width': 18, 'line-opacity': 0 } });
+}
+
+/**
+ * An arrowhead pointing right, along its line. Each pixel holds its distance to the edge (MapLibre's
+ * own scale: 0.75 on the edge, 1/8 less per pixel outside), so it takes any colour and an outline.
+ */
+function arrowHead(): { width: number; height: number; data: Uint8ClampedArray } {
+  const n = 40;
+  const corners = [[32, 20], [10, 31], [10, 9]];
+  const data = new Uint8ClampedArray(n * n * 4);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      let inside = true;
+      let near = Infinity;
+      corners.forEach(([ax, ay], i) => {
+        const [bx, by] = corners[(i + 1) % 3];
+        const [ex, ey, px, py] = [bx - ax, by - ay, x + 0.5 - ax, y + 0.5 - ay];
+        if (ex * py - ey * px < 0) inside = false;
+        const t = Math.max(0, Math.min(1, (px * ex + py * ey) / (ex * ex + ey * ey)));
+        near = Math.min(near, Math.hypot(px - t * ex, py - t * ey));
+      });
+      data[(y * n + x) * 4 + 3] = 255 * (0.75 - (inside ? -near : near) / 8);
+    }
+  return { width: n, height: n, data };
 }
 
 function fitBox(map: maplibregl.Map, b: [number, number, number, number], jump: boolean) {
@@ -432,11 +513,64 @@ function go(map: maplibregl.Map, list: MapEntry[], entries: MapEntry[], jump: bo
 }
 
 /** A MapLibre popup holding React content. */
-function Popup({ map, at, lift, onClose, children }: { map: React.RefObject<maplibregl.Map | null>; at: LngLat; lift?: boolean; onClose(): void; children: React.ReactNode }) {
+function Popup({ map, at, lift, resizable, onClose, children }: {
+  map: React.RefObject<maplibregl.Map | null>;
+  at: LngLat;
+  lift?: boolean;
+  resizable?: boolean;
+  onClose(): void;
+  children: React.ReactNode | ((sized: boolean) => React.ReactNode);
+}) {
   const [el] = useState(() => document.createElement('div'));
   const popup = useRef<maplibregl.Popup | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  /** The size it was dragged to. Kept only while it is open: the next one opens small again. */
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+
+  /**
+   * Drags one edge or corner. The popup hangs on its pin, so the map is moved along underneath to
+   * keep the opposite edges where they are and the dragged ones under the mouse.
+   */
+  const resize = (edges: string) => (e: React.PointerEvent<HTMLDivElement>) => {
+    const m = map.current;
+    const p = popup.current;
+    const b = box.current;
+    if (e.button !== 0 || !m || !p || !b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    m.stop();
+    const from = b.getBoundingClientRect();
+    const pane = m.getContainer().getBoundingClientRect();
+    // It stays on the side of the pin it opened on.
+    const side = [...p.getElement().classList].find((c) => c.startsWith('maplibregl-popup-anchor-'))?.slice(24) as maplibregl.PositionAnchor | undefined;
+    if (side) p.options.anchor = side;
+    const grip = e.currentTarget;
+    grip.setPointerCapture(e.pointerId);
+    dragging.current = true;
+    const [x0, y0] = [e.clientX, e.clientY];
+    const foot = side?.startsWith('bottom') ? 95 : 10; // room for the pin and its name below it, above the map's credits
+    const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(Math.max(min, max), v));
+    const move = (ev: PointerEvent) => {
+      const [dx, dy] = [ev.clientX - x0, ev.clientY - y0];
+      const w = edges.includes('e') ? clamp(from.width + dx, 240, pane.right - 10 - from.left) : edges.includes('w') ? clamp(from.width - dx, 240, from.right - pane.left - 10) : from.width;
+      const h = edges.includes('s') ? clamp(from.height + dy, 140, pane.bottom - foot - from.top) : edges.includes('n') ? clamp(from.height - dy, 140, from.bottom - pane.top - 10) : from.height;
+      flushSync(() => setSize({ w, h }));
+      p.setLngLat(p.getLngLat());
+      const now = b.getBoundingClientRect();
+      const by: [number, number] = [edges.includes('w') ? now.right - from.right : now.left - from.left, edges.includes('n') ? now.bottom - from.bottom : now.top - from.top];
+      if (Math.abs(by[0]) >= 1 || Math.abs(by[1]) >= 1) m.panBy(by, { duration: 0 });
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('lostpointercapture', up);
+      dragging.current = false;
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('lostpointercapture', up);
+  };
   useEffect(() => {
     if (!map.current) return;
     const p = new maplibregl.Popup({ maxWidth: 'none', closeOnClick: false, closeButton: false, offset: lift ? { bottom: [0, -40], top: [0, 6], left: [18, -20], right: [-18, -20], 'top-left': [0, 6], 'top-right': [0, 6], 'bottom-left': [0, -40], 'bottom-right': [0, -40], center: [0, 0] } : 6 });
@@ -455,7 +589,7 @@ function Popup({ map, at, lift, onClose, children }: { map: React.RefObject<mapl
     const m = map.current;
     // The map moves a little when the card would run over its edge.
     const fit = () => {
-      if (!popup.current || !m) return;
+      if (!popup.current || !m || dragging.current) return;
       popup.current.setLngLat(popup.current.getLngLat());
       if (m.isMoving()) return;
       const c = el.getBoundingClientRect();
@@ -473,21 +607,32 @@ function Popup({ map, at, lift, onClose, children }: { map: React.RefObject<mapl
       m?.off('moveend', fit);
     };
   }, []);
-  return createPortal(children, el);
+  const content = typeof children === 'function' ? children(!!size) : children;
+  if (!resizable) return createPortal(content, el);
+  return createPortal(
+    <div ref={box} className={'map-popup-box' + (size ? ' sized' : '')} style={size ? { width: size.w, height: size.h } : undefined}>
+      {content}
+      {['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se'].map((edges) => (
+        <div key={edges} className={`map-grip ${edges}`} title={edges === 'se' ? 'Drag to resize' : undefined} onPointerDown={resize(edges)} />
+      ))}
+    </div>,
+    el,
+  );
 }
 
-function ItemCard({ entry, onClose }: { entry: MapEntry; onClose(): void }) {
+function ItemCard({ entry, sized, onPicture, onClose }: { entry: MapEntry; sized: boolean; onPicture(path: string): void; onClose(): void }) {
   const s = useMap();
   const { item } = entry;
   const url = googleMapsUrl(s.entries, item);
   const facts = [whenText(item), item.type === 'route' ? routeText(item) : ''].filter(Boolean).join(' · ');
-  const words = plainNotes(item.notes);
+  // Made bigger, it has room for all of them.
+  const words = plainNotes(item.notes, sized ? Infinity : 320);
   return (
     <div className="map-card" role="dialog" aria-label={item.name}>
       <button className="icon close" title="Close" aria-label="Close" onClick={onClose}><Icon name="x" size={14} /></button>
       <h3>{item.name}</h3>
       {facts && <div className="muted small">{facts}</div>}
-      {item.pictures.length > 0 && <div className="map-card-pics">{item.pictures.slice(0, 6).map((p) => <Picture key={p} path={p} />)}</div>}
+      {item.pictures.length > 0 && <div className="map-card-pics">{item.pictures.slice(0, sized ? undefined : 6).map((p) => <button key={p} title="Click to enlarge" aria-label={`Enlarge ${p.split('/').pop()}`} onClick={() => onPicture(p)}><Picture path={p} /></button>)}</div>}
       {words && <p>{words}</p>}
       {item.labels.length > 0 && (
         <div className="chips">
@@ -511,7 +656,7 @@ function ItemCard({ entry, onClose }: { entry: MapEntry; onClose(): void }) {
 }
 
 /** The start of an item's notes as plain words. */
-export function plainNotes(md: string): string {
+export function plainNotes(md: string, most = 320): string {
   const t = md
     .replace(/!\[[^\]]*\]\((?:<[^>]*>|[^)]*)\)/g, '')
     .replace(/\[((?:\\.|[^\]\\])*)\]\((?:<[^>]*>|[^)\s]*)(?:\s+"[^"]*")?\)/g, '$1')
@@ -520,7 +665,7 @@ export function plainNotes(md: string): string {
     .replace(/(\*\*|__|~~|`|\*)/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return t.length > 320 ? t.slice(0, 320).replace(/\s+\S*$/, '') + '…' : t;
+  return t.length > most ? t.slice(0, most).replace(/\s+\S*$/, '') + '…' : t;
 }
 
 // ---------- Search ----------

@@ -38,7 +38,9 @@ button.chip:hover { border-color: var(--accent); background: var(--accent-soft);
 .map-wrap > .map-host { position: absolute; inset: 0; }
 .map-failed .notice-body { flex: 1; }
 .map-corner { position: absolute; top: 12px; right: 12px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-height: calc(100% - 24px); }
-.map-corner > button { background: var(--panel); box-shadow: var(--shadow); }
+.map-corner-buttons { display: flex; gap: 6px; }
+.map-corner-buttons button { background: var(--panel); box-shadow: var(--shadow); }
+.map-corner-buttons button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .map-view-menu { position: static; width: 290px; padding: 12px; display: grid; gap: 8px; overflow: auto; }
 .map-picked { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; align-items: center; padding: 7px 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 9px; box-shadow: var(--shadow); max-width: calc(100% - 24px); }
 
@@ -62,11 +64,31 @@ button.chip:hover { border-color: var(--accent); background: var(--accent-soft);
 .map-host .maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--panel); }
 .map-host .maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--panel); }
 .map-card { position: relative; width: 300px; max-height: 380px; overflow: auto; padding: 12px 14px; display: grid; gap: 7px; }
+/* Dragged to a size of its own. */
+.map-popup-box { position: relative; }
+.map-popup-box.sized { container-type: size; }
+.map-popup-box.sized .map-card { width: 100%; height: 100%; max-height: none; align-content: start; }
+.map-popup-box.sized .map-card-pics > * { height: max(120px, 42cqh); }
+.map-grip { position: absolute; touch-action: none; }
+.map-grip.n, .map-grip.s { left: 0; right: 0; height: 8px; cursor: ns-resize; }
+.map-grip.w, .map-grip.e { top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
+.map-grip.n { top: -4px; } .map-grip.s { bottom: -4px; } .map-grip.w { left: -4px; } .map-grip.e { right: -4px; }
+.map-grip.nw, .map-grip.ne, .map-grip.sw, .map-grip.se { width: 16px; height: 16px; }
+.map-grip.nw { top: -4px; left: -4px; cursor: nwse-resize; }
+.map-grip.ne { top: -8px; right: -8px; cursor: nesw-resize; }
+.map-grip.sw { bottom: -4px; left: -4px; cursor: nesw-resize; }
+.map-grip.se { bottom: 0; right: 0; cursor: nwse-resize; }
+.map-grip.se::after { content: ''; position: absolute; right: 4px; bottom: 4px; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); border-bottom-right-radius: 3px; }
 .map-card h3 { margin: 0 24px 0 0; font-size: 16px; line-height: 1.3; }
 .map-card p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .map-card .close { position: absolute; top: 8px; right: 8px; }
 .map-card-pics { display: flex; gap: 6px; overflow-x: auto; }
 .map-card-pics > * { height: 120px; border-radius: 6px; object-fit: cover; flex: 1 0 auto; max-width: 100%; }
+.map-card-pics > button { padding: 0; border: 0; overflow: hidden; cursor: zoom-in; }
+.map-card-pics img { width: 100%; height: 100%; object-fit: cover; }
+.map-big-picture { position: absolute; inset: 0; z-index: 8; padding: 18px; border: 0; border-radius: 0; background: rgba(15, 20, 18, 0.72); cursor: zoom-out; display: grid; place-items: center; }
+.map-big-picture:hover { background: rgba(15, 20, 18, 0.72); }
+.map-big-picture img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .map-files { display: grid; justify-items: start; }
 .map-files button, .map-file > button:first-child { color: var(--accent); overflow-wrap: anywhere; white-space: normal; text-align: left; }
 .map-card .row-buttons button { padding: 3px 8px; font-size: 13px; }

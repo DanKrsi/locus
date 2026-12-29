@@ -82,6 +82,14 @@ async function freePath(f: MapFiles, dir: string, name: string, ext: string, not
   }
 }
 
+/** Where renamed items went. The page learns of it once the links are updated too, and may write before that. */
+const went = new Map<string, string>();
+async function placeNow(f: MapFiles, path: string): Promise<string> {
+  const to = went.get(f.abs(path));
+  if (!to || (await fs.access(f.abs(path)).then(() => true, () => false))) return path;
+  return placeNow(f, to);
+}
+
 /** Changes to one file go one after another. */
 const queues = new Map<string, Promise<unknown>>();
 function inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -108,6 +116,7 @@ export function createMapItem(f: MapFiles, item: MapItem): Promise<MapEntry> {
  */
 export function updateMapItem(f: MapFiles, path: string, patch: Record<string, unknown>, baseNotes?: string): Promise<MapEntry> {
   return inTurn(path, async () => {
+    path = await placeNow(f, path);
     const item = parseItem(await fs.readFile(f.abs(path), 'utf8'));
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'notes' && baseNotes !== undefined && item.notes !== baseNotes && item.notes !== v) {
@@ -153,6 +162,8 @@ export function renameMapItem(f: MapFiles, path: string, name: string, oldName: 
     if (to !== path) {
       f.moved(path, to);
       await fs.rename(f.abs(path), f.abs(to));
+      went.delete(f.abs(to));
+      went.set(f.abs(path), to);
     }
     const r = await rewriteEverywhere(f, (t, label) =>
       !isLabels(t) && (t.id ? t.id === id : t.path === path) ? { to: { path: to, id }, label: label === oldName ? name : undefined } : null,

@@ -277,6 +277,8 @@ export interface Api {
   /** A file's size and time written, to tell whether it changed since it was read (null: it is gone). */
   fileStamp(path: string, external: boolean): Promise<string | null>;
   openExternally(path: string): Promise<void>;
+  /** Goes on with the close or reload that was held up while the last words were saved. */
+  leave(): Promise<void>;
   setTitleBarColors(bg: string, fg: string): Promise<void>;
   /** Moves a file or folder and rewrites every link to it. Returns the notes that changed. */
   renameFile(from: string, to: string): Promise<{ updatedNotes: string[]; links: number }>;
@@ -375,7 +377,7 @@ export const API_METHODS: (keyof Api)[] = [
   'terminalStart', 'terminalWrite', 'terminalResize', 'terminalStop', 'terminalState',
   'chatState', 'chatSend', 'chatAnswer', 'chatInterrupt', 'chatNew',
   'head', 'versions', 'changesSince', 'uncommitted', 'saveVersion', 'ensureVersion', 'diffHunks',
-  'getSettings', 'setSettings', 'pickExternalFiles', 'readExternal', 'fileToken', 'fileStamp', 'openExternally', 'setTitleBarColors',
+  'getSettings', 'setSettings', 'pickExternalFiles', 'readExternal', 'fileToken', 'fileStamp', 'openExternally', 'setTitleBarColors', 'leave',
   'renameFile', 'restoreVersion', 'undoRestore', 'findMoved', 'citations', 'versionChanges', 'updateLinks', 'undoLinkUpdate', 'ensureNoteId', 'findNoteById',
   'mapItems', 'createMapItem', 'updateMapItem', 'renameMapItem', 'renameMapLabel', 'mapSearch', 'mapBorder', 'mapRoad',
   'exportNotePage', 'exportPhone', 'planExport', 'writeExport', 'exportPackage', 'importPackage', 'openDemo', 'createDemo', 'sharingStatus', 'sync', 'conflictSides', 'resolveConflict', 'finishSync', 'abortSync',

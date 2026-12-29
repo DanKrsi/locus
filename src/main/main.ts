@@ -44,6 +44,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let win: BrowserWindow | null = null;
+/** Whether what the page held up last was a reload, not a close. */
+let heldReload = false;
 let workspace: WorkspaceInfo | null = null;
 
 /**
@@ -140,19 +142,42 @@ function watchFiles(root: string) {
   });
 }
 
+/** The settings as last read or written: they stand in when the file can't be read for a moment. */
+let lastSettings: Partial<Settings> = {};
+
 async function loadSettings(): Promise<Settings> {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(await fs.readFile(settingsFile(), 'utf8')) };
+    lastSettings = JSON.parse(await fs.readFile(settingsFile(), 'utf8'));
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    /* none yet, or busy */
   }
+  return { ...DEFAULT_SETTINGS, ...lastSettings };
 }
 
-async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
-  const next = { ...(await loadSettings()), ...patch };
-  await fs.mkdir(dirname(settingsFile()), { recursive: true });
-  await fs.writeFile(settingsFile(), JSON.stringify(next, null, 2));
-  return next;
+let settingsTurn: Promise<unknown> = Promise.resolve();
+/** Saves go one after another, each starting from what the one before wrote, and the file is replaced whole: never half-written. */
+function saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  const work = settingsTurn.then(async () => {
+    const next = { ...(await loadSettings()), ...patch };
+    const text = JSON.stringify(next, null, 2);
+    const fresh = settingsFile() + '.new';
+    await fs.mkdir(dirname(settingsFile()), { recursive: true });
+    await fs.writeFile(fresh, text);
+    // Windows won't replace a file while something reads it: that takes a moment.
+    for (let n = 0; ; n++) {
+      try {
+        await fs.rename(fresh, settingsFile());
+        break;
+      } catch (e) {
+        if (n === 20) throw e;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    }
+    lastSettings = next;
+    return next;
+  });
+  settingsTurn = work.catch(() => undefined);
+  return work;
 }
 
 // ---------- Workspace ----------
@@ -914,6 +939,10 @@ const api: Api = {
     ours(path);
     await shell.trashItem(abs(path));
   },
+  async leave() {
+    if (heldReload) win?.reload();
+    else win?.close();
+  },
   async setTitleBarColors(bg, fg) {
     win?.setTitleBarOverlay({ color: bg, symbolColor: fg, height: 40 });
   },
@@ -942,6 +971,13 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
     },
+  });
+  // The page can hold up a close or a reload to save first, and can't tell which it was.
+  let closing = false;
+  win.on('close', () => (closing = true));
+  win.webContents.on('will-prevent-unload', () => {
+    heldReload = !closing;
+    closing = false;
   });
   win.once('ready-to-show', () => win?.show());
   win.webContents.setWindowOpenHandler(({ url }) => {

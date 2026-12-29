@@ -61,6 +61,16 @@ try {
   await win.locator('.locus-dialog .tree-row', { hasText: 'Trip.md' }).dblclick();
   await notes.locator('.tab', { hasText: 'Trip.md' }).waitFor();
 
+  // ---------- Settings ----------
+  // Many saves and reads at once: none may read a half-written file and put the defaults back.
+  const kept = await win.evaluate(async () => {
+    const first = await window.api.getSettings();
+    const all = await Promise.all(Array.from({ length: 120 }, (_, i) => (i % 3 ? window.api.getSettings() : window.api.setSettings(i % 2 ? { splitRatio: 0.5 + i / 10000 } : { claudeWidth: 400 + i }))));
+    const last = await window.api.getSettings();
+    return { every: all.every((s) => s.recentWorkspaces.length === first.recentWorkspaces.length && s.claudeOffered === 'skip'), split: last.splitRatio, width: last.claudeWidth };
+  });
+  check(kept.every && kept.split === 0.5117 && kept.width === 514, 'settings survive many saves at once', kept);
+
   // ---------- From nothing ----------
   await win.locator('.tab-add[title^="New note"]').click();
   await win.getByRole('menuitem', { name: /Map item/ }).click();
@@ -124,7 +134,7 @@ try {
   await win.getByTitle('Switch to dark mode').click();
   await notes.locator('.tab', { hasText: 'Map items' }).click();
   await win.locator('.map-pin[aria-label="Hotel"]').click();
-  await win.locator('.map-corner > button').click();
+  await win.locator('.map-view-button').click();
   await sleep(500);
   await shot('2-dark');
   await win.getByTitle('Switch to light mode').click();
@@ -210,6 +220,14 @@ try {
   check(await until(async () => (await read('Hotel')).notes === 'before switching and before closing', 6000), 'and so is what was typed just before closing', (await read('Hotel')).notes);
   await app.close().catch(() => undefined);
   await start();
+  await notes.locator('.tab', { hasText: 'Trip.md' }).click();
+  await notes.locator('.cm-content:visible').first().click();
+  await win.keyboard.press('Control+End');
+  await win.keyboard.type(' reloaded words');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.reload());
+  check(await until(async () => (await readFile(join(ws, 'Trip.md'), 'utf8')).includes('reloaded words'), 6000), 'a reload saves the last words');
+  await sleep(1500);
+  check(!win.isClosed() && (await until(() => notes.locator('.tab', { hasText: 'Trip.md' }).count())), 'and reloads rather than closing');
   await notes.locator('.tab', { hasText: 'Trip.md' }).click();
   await notes.locator('.cm-content:visible').first().click();
   await win.keyboard.press('Control+End');

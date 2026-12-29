@@ -206,7 +206,7 @@ export function App() {
       busyRef.current = false;
       setBusy(null);
       // Asked to close meanwhile: the notes are saved first, with what the save just wrote in.
-      if (closeAfter.current) void Promise.resolve(notes.current?.saveAll()).finally(() => window.close());
+      if (closeAfter.current) void Promise.resolve(notes.current?.saveAll()).finally(() => void api.leave());
     }
   };
 
@@ -221,7 +221,7 @@ export function App() {
         e.returnValue = false;
         void notes.current.saveAll().catch(() => false).then((ok) => {
           closeAnyway.current = true;
-          if (ok) return window.close();
+          if (ok) return void api.leave();
           showToast(`${mapUnsaved() ? "Something on the map couldn't be saved: its file may be open in another program." : WAITING_NOTE} Close again to leave without it.`);
           setTimeout(() => (closeAnyway.current = false), 15_000);
         });

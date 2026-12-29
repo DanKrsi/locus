@@ -254,6 +254,22 @@ try {
   await win.locator('.map-view-menu .seg button', { hasText: 'This note' }).click();
   m = await map();
   check(m.pins['Tokyo Tower'] === 'faint' && m.pins['Fushimi Inari'] === 'full', "This note adds the note's other places, fainter", m.pins);
+  // Many labels, on something the note doesn't cite: not offered here, and nothing overlaps in Workspace.
+  const elsewhere = join(ws, 'maps', 'Elsewhere.mapitem');
+  await writeFile(elsewhere, JSON.stringify({ locusId: 'elsewhere001', type: 'place', name: 'Elsewhere', icon: 'pin', color: '#1f5c45', at: [139.7, 35.6], labels: Array.from({ length: 60 }, (_, i) => `Another trip ${i}`), notes: '', pictures: [], files: [] }, null, 2));
+  const offered = () => win.locator('.map-view-menu .chip').allInnerTexts();
+  await win.locator('.map-view-menu .seg button', { hasText: 'Workspace' }).click();
+  check(await until(async () => (await offered()).includes('Another trip 0')), 'Workspace offers every label', await offered());
+  if (process.env.OLD_ROWS) await win.addStyleTag({ content: '.map-view-menu { grid-auto-rows: auto !important; }' });
+  const gap = await win.evaluate(() => { const m = document.querySelector('.map-view-menu'); return [m.scrollHeight > m.clientHeight, m.querySelector('.seg + .small').getBoundingClientRect().top - m.querySelector('.seg button').getBoundingClientRect().bottom]; });
+  check(gap[0] && gap[1] >= 0, 'a long list of labels scrolls, and covers nothing', gap);
+  await win.locator('.map-view-menu .seg button', { hasText: 'This note' }).click();
+  check(!(await offered()).some((l) => /Another trip/.test(l)) && (await offered()).includes('Day 2'), "This note offers only its own places' labels", await offered());
+  await shot('2b-note-labels');
+  await rm(elsewhere);
+  await win.locator('.map-view-menu .seg button', { hasText: 'Workspace' }).click();
+  await until(async () => !(await offered()).includes('Another trip 0'));
+  await win.locator('.map-view-menu .seg button', { hasText: 'This note' }).click();
   await win.locator('.map-view-menu .chip', { hasText: 'Day 2' }).click();
   await win.locator('.map-view-menu .chip', { hasText: 'food' }).click();
   await win.locator('.map-view-menu .seg button', { hasText: 'All of these' }).click();

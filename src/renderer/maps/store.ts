@@ -3,6 +3,7 @@
 // a field at a time (see updateMapItem in src/main/maps.ts).
 import { useSyncExternalStore } from 'react';
 import {
+  allLabels,
   isLabels,
   mapTarget,
   matchLabels,
@@ -257,10 +258,19 @@ export const frame = (v: Omit<NonNullable<MapState['view']>, 'n'>) => set({ view
 export const noteTargets = (s: MapState): MapTarget[] =>
   s.citations.filter((c) => c.note === s.note).map((c) => mapTarget(parseDestination(c.dest), c.note)).filter((t): t is MapTarget => !!t);
 
+/** What the note in front cites, itself or through a label. */
+const noteItems = (s: MapState): MapEntry[] => noteTargets(s).flatMap((t) => targetItems(s.entries, t));
+
+/** The labels to choose from: in This note only those its items carry, and any already chosen. */
+export function offeredLabels(s: MapState): string[] {
+  const from = allLabels(s.scope === 'note' ? noteItems(s) : s.entries);
+  return allLabels(s.entries).filter((l) => from.includes(l) || s.labels.includes(l));
+}
+
 /** What is on the map: `main` in full, the rest fainter. A route brings its stops along. */
 export function shown(s: MapState): { main: Set<string>; all: Set<string> } {
   const main = new Set(targetItems(s.entries, s.target).map((e) => e.id));
-  let more: MapEntry[] = s.scope === 'all' ? s.entries : s.scope === 'note' ? noteTargets(s).flatMap((t) => targetItems(s.entries, t)) : [];
+  let more: MapEntry[] = s.scope === 'all' ? s.entries : s.scope === 'note' ? noteItems(s) : [];
   if (s.labels.length) {
     const has = (e: MapEntry) => matchLabels(e.item, s.labels, s.mode);
     if (s.scope === 'this') more = s.entries.filter(has);

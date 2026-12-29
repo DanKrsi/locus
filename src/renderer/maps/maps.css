@@ -41,7 +41,7 @@ button.chip:hover { border-color: var(--accent); background: var(--accent-soft);
 .map-corner-buttons { display: flex; gap: 6px; }
 .map-corner-buttons button { background: var(--panel); box-shadow: var(--shadow); }
 .map-corner-buttons button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
-.map-view-menu { position: static; width: 290px; padding: 12px; display: grid; gap: 8px; overflow: auto; }
+.map-view-menu { position: static; width: 290px; padding: 12px; display: grid; grid-auto-rows: max-content; gap: 8px; overflow: auto; }
 .map-picked { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; align-items: center; padding: 7px 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 9px; box-shadow: var(--shadow); max-width: calc(100% - 24px); }
 
 /* Pins sit on a map that is always light, so their colours are fixed. */

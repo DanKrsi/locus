@@ -11,7 +11,7 @@ import { api } from '../api';
 import { Icon, iconSvg } from '../icons';
 import { Badge, CitedIn, Picture, itemIcon } from './parts';
 import {
-  addLabel, addStop, askLabel, bridge, createItem, editItem, entryOf, frame, hideUnreadable, mapState, mapView, placeAt, renameItem, setMap, showTarget,
+  addLabel, addStop, askLabel, bridge, createItem, editItem, entryOf, frame, hideUnreadable, mapState, mapView, offeredLabels, placeAt, renameItem, setMap, showTarget,
   shown, startItem, targetOf, updateItem, useMap, type Scope,
 } from './store';
 
@@ -263,7 +263,7 @@ export default function MapView({ visible }: { visible: boolean }) {
     setMap({ ...patch, cleared: false, hidden: false });
     const now = mapState();
     const { all, main } = shown(now);
-    const ids = now.labels.length ? now.entries.filter((e) => matchLabels(e.item, now.labels, now.mode)).map((e) => e.id) : now.scope === 'this' && main.size ? [...main] : [...all];
+    const ids = now.labels.length ? now.entries.filter((e) => all.has(e.id) && matchLabels(e.item, now.labels, now.mode)).map((e) => e.id) : now.scope === 'this' && main.size ? [...main] : [...all];
     frame({ ids });
   };
 
@@ -357,10 +357,10 @@ export default function MapView({ visible }: { visible: boolean }) {
               </div>
               <div className="lab">Labels</div>
               <div className="chips">
-                {allLabels(s.entries).map((l) => (
+                {offeredLabels(s).map((l) => (
                   <button key={l} className={'chip' + (s.labels.includes(l) ? ' on' : '')} aria-pressed={s.labels.includes(l)} onClick={() => setView({ labels: s.labels.includes(l) ? s.labels.filter((x) => x !== l) : [...s.labels, l], target: null })}>{l}</button>
                 ))}
-                {!allLabels(s.entries).length && <span className="muted small">No labels yet. Add them to an item under Edit.</span>}
+                {!offeredLabels(s).length && <span className="muted small">{allLabels(s.entries).length ? 'Nothing this note cites has a label. Workspace shows them all.' : 'No labels yet. Add them to an item under Edit.'}</span>}
               </div>
               {s.labels.length > 1 && (
                 <div className="seg">

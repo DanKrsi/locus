@@ -413,8 +413,9 @@ One map per workspace: places, areas and routes, each a small `.mapitem` file in
 - **Escape** closes what is open on the map (its menus first), then clears the link's target, labels and
   picked pins, so nothing is fainter. The map stays where it is. The item whose card is open is never faint.
 - **Ctrl+click** pins to pick several; Cite together asks for a label, puts it on each and links to it.
-- **Map items tab** on the left: list with filter and labels, tick several to label them, Rename label
-  (updates every item and link). The form saves as you type; notes are the notes editor, with
+- **Map items tab** on the left: list with filter and labels, tick several (or Select all, which takes what the
+  filter shows) to add or remove a label, show them on the map or delete them. Choosing a label, or right-clicking
+  it, offers Rename (updates every item and link), Cite and Delete (takes it off every item). The form saves as you type; notes are the notes editor, with
   citations. Click the map, search, or right-click the map to place something.
 - **Areas** take a region's real border from search, or the frame of what the map shows.
 - **Routes**: a new one brings every place into view, to pick stops from. Stops in order (drag or arrows), each leg by car, foot, flight, or train or bus. Driving and

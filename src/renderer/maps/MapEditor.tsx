@@ -15,7 +15,7 @@ import { setEditorZoom } from '../zoom';
 import { replaceText } from '../notes/replaceText';
 import { Badge, CitedIn, MODE_NAMES, Picture, TYPE_NAMES } from './parts';
 import {
-  addLabel, askLabel, bridge, citedIn, dropItem, editItem, entryOf, frame, mapView, refreshLegs, renameItem, renameLabel, setMap,
+  addLabel, askLabel, bridge, citedIn, deleteLabel, dropItem, editItem, entryOf, flushMap, frame, labelLinks, mapView, refreshLegs, removeLabel, renameItem, renameLabel, setMap,
   setStops, startItem, targetOf, updateItem, useMap,
 } from './store';
 
@@ -51,6 +51,8 @@ function ItemList() {
   const [q, setQ] = useState('');
   const [label, setLabel] = useState('');
   const [ticked, setTicked] = useState<string[]>([]);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
   const labels = allLabels(s.entries);
   const only = labels.includes(label) ? label : '';
   const words = q.trim().toLowerCase();
@@ -59,17 +61,65 @@ function ItemList() {
     .sort(byTime);
   const chosen = ticked.filter((id) => list.some((e) => e.id === id));
 
-  const rename = async () => {
-    const to = await askLabel('Rename label', 'Every item and every citation using it changes too.', only, 'Rename');
-    if (!to || to === only) return;
-    const r = await renameLabel(only, to);
+  const rename = async (from: string) => {
+    const to = await askLabel('Rename label', 'Every item and every citation using it changes too.', from, 'Rename');
+    if (!to || to === from) return;
+    const r = await renameLabel(from, to);
     if (!r) return bridge.toast("The label wasn't renamed: a note or item couldn't be saved first");
-    setLabel(to);
+    if (from === only) setLabel(to);
     bridge.toast(`Renamed on ${r.items} item${r.items === 1 ? '' : 's'} and in ${r.links} citation${r.links === 1 ? '' : 's'}`);
   };
+  const citeLabel = (l: string) => bridge.cite({ labels: [l], mode: 'any' });
+  const removeEverywhere = (l: string) => {
+    const n = s.entries.filter((e) => e.item.labels.includes(l)).length;
+    const links = labelLinks(s, l);
+    setConfirm({
+      title: `Delete the label “${l}”?`,
+      lines: [
+        `It comes off ${n} item${n === 1 ? '' : 's'}. The items themselves stay on the map.`,
+        ...(links ? [`${links} link${links === 1 ? '' : 's'} in your notes use${links === 1 ? 's' : ''} this label, and will no longer show anything for it.`] : []),
+      ],
+      action: 'Delete label',
+      run: () => {
+        deleteLabel(l);
+        setLabel((now) => (now === l ? '' : now));
+        bridge.toast(`Deleted the label “${l}”`);
+      },
+    });
+  };
+  const removeTicked = () => {
+    const going = chosen.map((id) => entryOf(id)!);
+    const links = going.reduce((n, e) => n + citedIn(s, e).filter((c) => !c.through).length, 0);
+    const routes = s.entries.filter((e) => !chosen.includes(e.id) && e.item.stops?.some((x) => x.item && chosen.includes(x.item))).map((e) => e.item.name);
+    const names = going.map((e) => e.item.name);
+    setConfirm({
+      title: going.length === 1 ? `Delete ${names[0]}?` : `Delete ${going.length} items?`,
+      lines: [
+        ...(names.length > 1 ? [names.slice(0, 8).join(', ') + (names.length > 8 ? ` and ${names.length - 8} more` : '')] : []),
+        `${names.length === 1 ? 'It goes' : 'They go'} to the Recycle Bin. Pictures and files stay in the workspace.`,
+        ...(links ? [`${links} link${links === 1 ? '' : 's'} in your notes will be left pointing at nothing.`] : []),
+        ...(routes.length ? [`${routes.join(', ')} stop${routes.length === 1 ? 's' : ''} there, and will show the stop as removed.`] : []),
+      ],
+      action: 'Delete',
+      run: async () => {
+        await flushMap();
+        const failed: string[] = [];
+        for (const { id, path, item } of going) {
+          if (await api.trashFile(entryOf(id)?.path ?? path).then(() => true, () => false)) dropItem(id);
+          else failed.push(item.name);
+        }
+        setTicked((t) => t.filter((id) => entryOf(id)));
+        const n = going.length - failed.length;
+        bridge.toast(failed.length ? `Couldn't delete ${failed.join(', ')}` : n === 1 ? `${names[0]} is in the Recycle Bin` : `${n} items are in the Recycle Bin`);
+      },
+    });
+  };
+  const chosenLabels = allLabels(s.entries.filter((e) => chosen.includes(e.id)));
 
   return (
     <div className="map-editor">
+      {confirm && <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />}
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
       <div className="toolbar map-bar">
         <input type="text" aria-label="Filter map items" placeholder="Filter" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, minWidth: 90 }} />
         <span className="muted small">New</span>
@@ -78,19 +128,32 @@ function ItemList() {
       {labels.length > 0 && (
         <div className="chips map-label-row">
           {labels.map((l) => (
-            <button key={l} className={'chip' + (l === only ? ' on' : '')} aria-pressed={l === only} onClick={() => setLabel(l === only ? '' : l)}>{l}</button>
+            <button key={l} className={'chip' + (l === only ? ' on' : '')} aria-pressed={l === only} onClick={() => setLabel(l === only ? '' : l)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setMenu({ x: e.clientX, y: e.clientY, items: [
+                  { label: 'Rename label…', run: () => void rename(l) },
+                  { label: 'Cite label', run: () => citeLabel(l) },
+                  { label: 'Delete label…', danger: true, run: () => removeEverywhere(l) },
+                ] });
+              }}
+            >{l}</button>
           ))}
-          {only && <button className="small" onClick={() => void rename()}><Icon name="edit" size={13} /> Rename label</button>}
-          {only && <button className="small" title="Put a link to everything with this label into your note" onClick={() => bridge.cite({ labels: [only], mode: 'any' })}><Icon name="quote" size={13} /> Cite label</button>}
+          {only && <button className="small" onClick={() => void rename(only)}><Icon name="edit" size={13} /> Rename label</button>}
+          {only && <button className="small" title="Put a link to everything with this label into your note" onClick={() => citeLabel(only)}><Icon name="quote" size={13} /> Cite label</button>}
+          {only && <button className="small danger-text" title="Take this label off every item" onClick={() => removeEverywhere(only)}><Icon name="trash" size={13} /> Delete label</button>}
         </div>
       )}
-      {chosen.length > 0 && (
-        <div className="map-ticked">
-          <b>{chosen.length} ticked</b>
+      {list.length > 0 && (
+        <div className={'map-ticked' + (chosen.length ? ' on' : '')}>
+          {chosen.length < list.length && <button onClick={() => setTicked((t) => [...new Set([...t, ...list.map((e) => e.id)])])}>Select all</button>}
+          {chosen.length > 0 && <button onClick={() => setTicked([])}>Deselect all</button>}
+          {chosen.length > 0 && <b>{chosen.length} selected</b>}
+          {chosen.length > 0 && <>
           <button
             className="outline"
             onClick={async () => {
-              const l = await askLabel('Add a label', 'It is added to everything ticked.', '', 'Add');
+              const l = await askLabel('Add a label', 'It is added to everything selected.', '', 'Add');
               if (!l) return;
               addLabel(chosen, l);
               setTicked([]);
@@ -98,12 +161,21 @@ function ItemList() {
           >
             <Icon name="tag" size={14} /> Add label
           </button>
-          {only && (
-            <button className="outline" onClick={() => { for (const id of chosen) updateItem(id, { labels: entryOf(id)!.item.labels.filter((l) => l !== only) }); setTicked([]); }}>
-              Remove “{only}”
+          {chosenLabels.length > 0 && (
+            <button
+              className="outline"
+              title="Take a label off the selected items"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.left, y: r.bottom + 4, items: chosenLabels.map((l) => ({ label: l, run: () => removeLabel(chosen, l) })) });
+              }}
+            >
+              Remove label…
             </button>
           )}
           <button className="outline" onClick={() => { setMap({ selected: chosen, target: null, hidden: false }); bridge.openMap(); frame({ ids: chosen }); }}><Icon name="map" size={14} /> Show on map</button>
+          <button className="outline danger-text" onClick={removeTicked}><Icon name="trash" size={14} /> Delete</button>
+          </>}
         </div>
       )}
       <div className="map-scroll">

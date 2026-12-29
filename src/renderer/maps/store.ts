@@ -304,6 +304,31 @@ export function addLabel(ids: string[], label: string): void {
   }
 }
 
+export function removeLabel(ids: string[], label: string): void {
+  for (const id of ids) {
+    const e = entryOf(id);
+    if (e?.item.labels.includes(label)) updateItem(id, { labels: e.item.labels.filter((l) => l !== label) });
+  }
+}
+
+/** Takes a label off everything, and out of what the map is showing. */
+export function deleteLabel(label: string): void {
+  removeLabel(state.entries.map((e) => e.id), label);
+  const t = state.target;
+  const rest = isLabels(t) ? t.labels.filter((l) => l !== label) : [];
+  set({
+    labels: state.labels.filter((l) => l !== label),
+    target: !isLabels(t) ? t : rest.length ? { ...t, labels: rest } : null,
+  });
+}
+
+/** How many links in the notes point at a label. */
+export const labelLinks = (s: MapState, label: string): number =>
+  s.citations.filter((c) => {
+    const t = mapTarget(parseDestination(c.dest), c.note);
+    return isLabels(t) && t.labels.includes(label);
+  }).length;
+
 // ---------- Routes ----------
 
 /** A number per route, so an answer for stops that have changed since is dropped. */

@@ -455,6 +455,47 @@ try {
   });
   check(JSON.stringify(late) === '["/maps/After.mapitem","/maps/After.mapitem",["late"]]', 'a change made while an item is being renamed lands in its new file', late);
 
+  // ---------- Several at once, and deleting a label ----------
+  await win.evaluate(async () => {
+    for (const name of ['Bulk one', 'Bulk two', 'Bulk three']) await window.api.createMapItem({ type: 'place', name, icon: 'pin', color: '#1f5c45', labels: ['bulk', 'spare'], notes: '', pictures: [], files: [] });
+  });
+  const list = notes.locator('.map-editor');
+  const back = notes.getByRole('button', { name: 'All map items' });
+  if (await back.isVisible()) await back.click();
+  await list.getByLabel('Filter map items').fill('Bulk');
+  check(await until(async () => (await list.locator('.map-row').count()) === 3), 'the filter finds the new items');
+  const ticks = () => list.locator('.map-row input:checked').count();
+  await list.getByRole('button', { name: 'Select all', exact: true }).click();
+  check((await ticks()) === 3 && !(await list.getByRole('button', { name: 'Select all', exact: true }).count()), 'Select all ticks what the filter shows');
+  await shot('10-bulk');
+  await list.getByRole('button', { name: 'Remove label…' }).click();
+  await win.getByRole('menuitem', { name: 'spare' }).click();
+  check(await until(async () => (await Promise.all(['Bulk one', 'Bulk two', 'Bulk three'].map(read))).every((x) => x.labels.join() === 'bulk')), 'a label comes off everything ticked');
+  await list.getByRole('button', { name: 'Deselect all' }).click();
+  check((await ticks()) === 0, 'Deselect all clears the ticks');
+  await list.getByLabel('Tick Bulk one').click();
+  await list.getByLabel('Tick Bulk two').click();
+  await list.getByRole('button', { name: 'Delete', exact: true }).click();
+  await win.locator('.confirm-dialog button.danger').click();
+  check(await until(async () => { const f = await files(); return !f.includes('Bulk one.mapitem') && !f.includes('Bulk two.mapitem') && f.includes('Bulk three.mapitem'); }), 'Delete removes the ticked items only');
+  await list.locator('.map-label-row .chip', { hasText: 'bulk' }).click();
+  await list.getByRole('button', { name: 'Delete label' }).click();
+  await win.locator('.confirm-dialog').getByRole('button', { name: 'Cancel' }).click();
+  check((await read('Bulk three')).labels.join() === 'bulk', 'cancelling keeps the label');
+  await list.locator('.map-label-row .chip', { hasText: 'bulk' }).click({ button: 'right' });
+  await win.getByRole('menuitem', { name: 'Delete label…' }).click();
+  await win.locator('.confirm-dialog button.danger').click();
+  check(await until(async () => !(await read('Bulk three')).labels.length && !(await list.locator('.map-label-row .chip', { hasText: 'bulk' }).count())), 'deleting a label takes it off its items and out of the list');
+  await list.getByLabel('Filter map items').fill('');
+  // A label that notes cite says so first; the notes themselves are left alone.
+  const cited = await note();
+  await list.locator('.map-label-row .chip', { hasText: 'Kyoto day' }).click({ button: 'right' });
+  await win.getByRole('menuitem', { name: 'Delete label…' }).click();
+  check(/link.* in your notes use/.test(await win.locator('.confirm-dialog').innerText()), 'deleting a cited label warns about its links', await win.locator('.confirm-dialog').innerText());
+  await shot('11-delete-label');
+  await win.locator('.confirm-dialog').getByRole('button', { name: 'Cancel' }).click();
+  check((await note()) === cited, 'and cancelling changes nothing');
+
   // ---------- Exports ----------
   const dir = out.replace(/\\/g, '/');
   await app.evaluate(({ dialog }, d) => void (dialog.showSaveDialog = async (_w, o) => ({ canceled: false, filePath: d + '/' + o.filters[0].extensions[0] + (/phone/.test(o.defaultPath) ? '-phone.html' : '.html') })), dir);

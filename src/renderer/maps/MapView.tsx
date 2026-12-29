@@ -414,11 +414,7 @@ export default function MapView({ visible }: { visible: boolean }) {
           </div>
         )}
         {entry && <Popup key={entry.id} resizable map={mapRef} at={card!.at ?? anchor(s.entries, entry)} lift={entry.item.type === 'place' && !card!.at} onClose={() => setCard(null)}>{(sized) => <ItemCard entry={entry} sized={sized} onPicture={setBig} onClose={() => setCard(null)} />}</Popup>}
-        {entry && big && (
-          <button className="map-big-picture" title="Click to go back to the map" aria-label="Close the picture" autoFocus onClick={() => setBig(null)}>
-            <Picture path={big} />
-          </button>
-        )}
+        {entry && big && <BigPicture paths={entry.item.pictures} path={big} onPath={setBig} onClose={() => setBig(null)} />}
         {menu && (
           <Popup map={mapRef} at={menu} onClose={() => setMenu(null)}>
             <button className="menu-item" onClick={() => { setMenu(null); void startItem('place', { at: menu }); }}><Icon name="pin" /> Add a place here</button>
@@ -651,6 +647,33 @@ function ItemCard({ entry, sized, onPicture, onClose }: { entry: MapEntry; sized
         <button className="outline" onClick={() => editItem(entry.id)}><Icon name="edit" size={14} /> Edit</button>
         {url && <button className="outline" title="Open it in Google Maps, in your browser" onClick={() => window.open(url, '_blank')}><Icon name="external" size={14} /> Google Maps</button>}
       </div>
+    </div>
+  );
+}
+
+/** One of an item's pictures over the whole map, with a way through the others. */
+function BigPicture({ paths, path, onPath, onClose }: { paths: string[]; path: string; onPath(path: string): void; onClose(): void }) {
+  const at = paths.indexOf(path);
+  const go = (by: number) => onPath(paths[(at + by + paths.length) % paths.length] ?? path);
+  const many = paths.length > 1;
+  return (
+    <div
+      className="map-big"
+      onKeyDown={(e) => {
+        if (!many || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        go(e.key === 'ArrowRight' ? 1 : -1);
+      }}
+    >
+      <button className="map-big-picture" title="Click to go back to the map" aria-label="Close the picture" autoFocus onClick={onClose}><Picture path={path} /></button>
+      {many && (
+        <>
+          <button className="turn left" title="Previous picture (left arrow key)" aria-label="Previous picture" onClick={() => go(-1)}><Icon name="chevLeft" size={26} /></button>
+          <button className="turn right" title="Next picture (right arrow key)" aria-label="Next picture" onClick={() => go(1)}><Icon name="chevRight" size={26} /></button>
+          <div className="count" aria-live="polite">{at + 1} of {paths.length}</div>
+        </>
+      )}
     </div>
   );
 }

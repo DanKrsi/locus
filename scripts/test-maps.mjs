@@ -25,8 +25,10 @@ const ids = { shrine: 'aaaaaaaaaaa1', ramen: 'aaaaaaaaaaa2', tower: 'aaaaaaaaaaa
 const item = (o) => JSON.stringify({ icon: 'pin', color: '#1f5c45', labels: [], notes: '', pictures: [], files: [], ...o });
 const png = await readFile(join(repo, 'build', 'icon.png'));
 await writeFile(join(ws, 'maps', 'gate.png'), png);
+await writeFile(join(ws, 'maps', 'gate2.png'), png);
+await writeFile(join(ws, 'maps', 'gate3.png'), png);
 await writeFile(join(ws, 'docs', 'tickets.txt'), 'Two tickets\n');
-await writeFile(join(ws, 'maps', 'Fushimi Inari.mapitem'), item({ type: 'place', name: 'Fushimi Inari', icon: 'landmark', labels: ['Day 2', 'Kyoto'], at: [135.7727, 34.9671], date: '2027-04-02', time: '08:00', notes: 'Go **early**, before the crowds.', pictures: ['/maps/gate.png'], files: ['/docs/tickets.txt'], locusId: ids.shrine }));
+await writeFile(join(ws, 'maps', 'Fushimi Inari.mapitem'), item({ type: 'place', name: 'Fushimi Inari', icon: 'landmark', labels: ['Day 2', 'Kyoto'], at: [135.7727, 34.9671], date: '2027-04-02', time: '08:00', notes: 'Go **early**, before the crowds.', pictures: ['/maps/gate.png', '/maps/gate2.png', '/maps/gate3.png'], files: ['/docs/tickets.txt'], locusId: ids.shrine }));
 await writeFile(join(ws, 'maps', 'Ramen Sen no Kaze.mapitem'), item({ type: 'place', name: 'Ramen Sen no Kaze', icon: 'food', color: '#c2410c', labels: ['Day 2', 'food'], at: [135.7681, 35.0046], locusId: ids.ramen }));
 await writeFile(join(ws, 'maps', 'Tokyo Tower.mapitem'), item({ type: 'place', name: 'Tokyo Tower', labels: ['Day 1'], at: [139.7454, 35.6586], locusId: ids.tower }));
 await writeFile(join(ws, 'maps', 'Kansai.mapitem'), item({ type: 'area', name: 'Kansai', color: '#0e7490', box: [134.9, 34.2, 136.3, 35.4], locusId: ids.kansai }));
@@ -194,11 +196,48 @@ try {
   const bigger = win.locator('.map-big-picture');
   check(await until(async () => { const b = await bigger.locator('img').boundingBox(); return b.width > wb.width * 0.9 && b.height > wb.height * 0.9; }), 'a click on its picture fills the map with it');
   await shot('3b-picture');
-  await bigger.click();
+  await bigger.click({ position: { x: 300, y: 100 } });
   check(!(await bigger.count()) && (await card.count()) === 1, 'and another click goes back to the card');
   await card.locator('.map-card-pics button').first().click();
   await win.keyboard.press('Escape');
   check(!(await bigger.count()) && (await card.count()) === 1, 'as does Escape, which leaves the card open');
+  // Several pictures: through them all, and round again.
+  await card.locator('.map-card-pics button').first().click();
+  const which = async (n) => until(async () => (await win.locator('.map-big .count').innerText()) === `${n} of 3` && (await bigger.locator('img').getAttribute('alt')) === `gate${n === 1 ? '' : n}.png`);
+  check(await which(1), 'the enlarged picture says which of how many it is');
+  await win.getByRole('button', { name: 'Next picture' }).click();
+  check(await which(2), 'the right arrow goes to the next one');
+  await shot('3c-gallery');
+  await win.keyboard.press('ArrowRight');
+  check(await which(3), 'as does the arrow key');
+  await win.keyboard.press('ArrowRight');
+  check(await which(1), 'after the last comes the first');
+  await win.getByRole('button', { name: 'Previous picture' }).click();
+  check(await which(3), 'and back');
+  await win.keyboard.press('Escape');
+  // Dragged smaller than what is in it: the pictures are still there.
+  const nudge = async (edge, dx, dy) => {
+    const g = await win.locator(`.map-grip.${edge}`).boundingBox();
+    const [x, y] = [g.x + g.width / 2, g.y + g.height / 2];
+    await win.mouse.move(x, y);
+    await win.mouse.down();
+    await win.mouse.move(x + dx, y + dy, { steps: 6 });
+    await win.mouse.up();
+    await sleep(300);
+  };
+  const pic = async () => (await card.locator('.map-card-pics').boundingBox())?.height ?? 0;
+  if (process.env.OLD_ROWS) await win.addStyleTag({ content: '.map-card { grid-auto-rows: auto !important; }' });
+  const heights = [];
+  for (const [edge, dx, dy] of [['n', 0, -60], ['n', 0, 160], ['se', 0, -60]]) {
+    await nudge(edge, dx, dy);
+    await card.evaluate((c) => (c.scrollTop = 0));
+    heights.push(await pic());
+  }
+  await shot('3d-short');
+  check(heights.every((h) => h >= 119), 'a resized card keeps its pictures, however short', heights);
+  await card.locator('.close').click();
+  await win.locator('.map-pin[aria-label="Fushimi Inari"]').click();
+  await card.waitFor();
   await card.locator('.map-cited button', { hasText: 'Morning' }).first().click();
   check(await until(() => win.locator('.cm-flash, .cm-flash-line, [class*="flash"]').count()), 'a citation on the card goes to its line in the note');
   const opened = await app.evaluate(({ shell }) => {

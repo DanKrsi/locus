@@ -405,6 +405,7 @@ One map per workspace: places, areas and routes, each a small `.mapitem` file in
   the card would run over its edge. Drag any edge or corner to resize it: more room shows all of its
   notes and pictures. The next card opens at the usual size.
   Click a picture to fill the map with it; click again, or Escape, to go back.
+  With several pictures, the arrows at its sides or the arrow keys go through them.
 - **Corner button**: Only this (default), This note, Whole workspace; everything beyond the link's own
   target is fainter. Labels switch on and off, any or all of them, and what they show can be cited.
 - **Eye button** beside it: hides every pin, area and route, and brings them back. Following a map link,

@@ -12,6 +12,9 @@ Short record of the choices made while planning, and why.
 | Root-relative paths (`/docs/x.pdf`) | Moving a note never breaks its links. |
 | Every reference records a version (`at=` or `rev=`) | Lets the app follow renames, map shifted lines, and recover deleted files. |
 | Flowcharts are JSON Canvas files | An open format Obsidian already reads; Locus's extra fields (shapes, arrow routes, bends) are ignored there. Box text is markdown, so citations in boxes are ordinary links and every citation feature applies. Built on React Flow (MIT). |
+| Map items are `.mapitem` files, one per place, area or route | One file each means two people adding places never conflict, and version history, renames and "Cited in" work as for any file. A link carries the item's identity, so it needs no version. |
+| Labels, not groups, on the map | A place can be in Day 2, Kyoto and "food" at once; a group could only be one. A label link shows whatever carries the label now. |
+| Free OpenStreetMap services for the map | Drawing (OpenFreeMap), search (Photon), borders (Nominatim) and roads (OSRM at openstreetmap.de) need no account or key. They allow light use only, so results are saved in the item and asked for once. Google Maps opens in the browser from a button. Trains and buses have no free timetable service, so their time is typed. |
 | Live or pinned is the citer's choice | Viewing an older version writes a pinned link. On the latest version the Cite button offers Live (default) or Pinned, and the hover card switches a link later. Live links flag content that changed since citing instead of silently showing it. |
 | Workspace = one folder with one history | Notes and cited files live together; keeps links stable and sharing simple. Multiple repos per workspace is a later feature. |
 | Simple vs Git terminology setting | Non-technical users see "versions" and "sync"; developers see commits, pull and push. |

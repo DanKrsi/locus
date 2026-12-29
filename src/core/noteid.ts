@@ -1,7 +1,8 @@
 // A note that something links to carries a permanent identity, so the link still finds it after
 // the note is renamed or moved outside the app. In a markdown note it is a hidden comment on the
-// last line; in a flowchart it is a top-level key. It is written once and never changed.
+// last line; in a flowchart or a map item it is a top-level key. It is written once and never changed.
 import { isCanvas, parseCanvas, serializeCanvas } from './canvas.ts';
+import { isMapItem, parseItem, serializeItem } from './mapitem.ts';
 
 const COMMENT = /(\r?\n)?[ \t]*<!--\s*locus-id:\s*([a-z0-9]{12})\s*-->[ \t]*(\r?\n)?$/;
 const KEY = 'locusId';
@@ -31,9 +32,9 @@ export function joinNoteId(body: string, id: string | undefined, eol = '\n'): st
 
 /** The identity of a note or flowchart, from its file text. */
 export function readNoteId(path: string, text: string): string | undefined {
-  if (!isCanvas(path)) return splitNoteId(text).id;
+  if (!isCanvas(path) && !isMapItem(path)) return splitNoteId(text).id;
   try {
-    const id = parseCanvas(text)[KEY];
+    const id = isMapItem(path) ? parseItem(text).locusId : parseCanvas(text)[KEY];
     return typeof id === 'string' && /^[a-z0-9]{12}$/.test(id) ? id : undefined;
   } catch {
     return undefined;
@@ -43,8 +44,9 @@ export function readNoteId(path: string, text: string): string | undefined {
 /** The file text with an identity added. A file that already has one is returned unchanged. */
 export function addNoteId(path: string, text: string, id: string): string {
   if (readNoteId(path, text)) return text;
-  if (!isCanvas(path)) return joinNoteId(text, id, text.includes('\r\n') ? '\r\n' : '\n');
+  if (!isCanvas(path) && !isMapItem(path)) return joinNoteId(text, id, text.includes('\r\n') ? '\r\n' : '\n');
   try {
+    if (isMapItem(path)) return serializeItem({ ...parseItem(text), locusId: id });
     return serializeCanvas({ ...parseCanvas(text), [KEY]: id });
   } catch {
     return text;

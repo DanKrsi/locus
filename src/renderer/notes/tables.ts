@@ -6,9 +6,9 @@ import { EditorState, Prec, StateField, type Extension, type Range } from '@code
 import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from '@codemirror/view';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { markdownLanguage } from '@codemirror/lang-markdown';
-import { fileKind, parseDestination } from '../../core/link';
+import { parseDestination } from '../../core/link';
 import { extractLinks } from '../../core/mdlinks';
-import { iconSvg, kindIcon } from '../icons';
+import { iconSvg, pathIcon } from '../icons';
 import { inlineEditorExtensions, linkAt, refBadges, refreshEffect, revealKeymap, type LinkInfo, type NoteEditorOptions, type RefStatus } from './editor';
 import { blockBelow } from './format';
 import { BOLD, CODE, ITALIC, STRIKE, inlineTokens, type Token } from './inline';
@@ -74,7 +74,8 @@ function appendToken(parent: HTMLElement, text: string, style: number) {
   // "\*" shows as "*": the backslash only keeps it from being markup.
   const shown = unescapePipes(style & CODE ? text : text.replace(/^\\(?=[^\w\s]$)/, ''));
   const last = parent.lastChild;
-  if (last instanceof HTMLElement ? last.dataset.style === String(style) : last && !style) {
+  // Only words are joined: before a link's label comes its icon, which can't hold any.
+  if (last instanceof HTMLElement ? last.dataset.style === String(style) : last instanceof Text && !style) {
     let el: Node = last!;
     while (el.lastChild) el = el.lastChild;
     (el as Text).data += shown;
@@ -303,7 +304,7 @@ function fillCell(td: HTMLElement, cell: Cell, view: EditorView, opts: NoteEdito
     const status: RefStatus = info ? opts.refStatus(info) : { state: 'unknown' };
     const span = document.createElement('span');
     span.className = 'cm-ref' + (status.state === 'broken' ? ' broken' : '');
-    span.innerHTML = iconSvg(kindIcon(fileKind(ref.path)));
+    span.innerHTML = iconSvg(pathIcon(ref.path));
     appendInline(span, link.label, around);
     span.append(...refBadges(status));
     span.addEventListener('mousedown', (e) => {

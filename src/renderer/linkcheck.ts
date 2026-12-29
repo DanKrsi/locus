@@ -108,7 +108,7 @@ export async function checkLink(cite: Citation, head: string): Promise<CheckedLi
   const path = cite.path;
   const kind = fileKind(path);
   // Notes and flowcharts are read as they are now; a link to one has no place that goes stale.
-  if (kind === 'markdown' || isCanvas(path)) return null;
+  if (kind === 'markdown' || kind === 'map' || isCanvas(path)) return null;
   const at = ref.at;
   const base = { cite, ref };
   const latest = (loc: Location, to = path): Reference => ({ ...ref, path: to, pathKind: 'root', loc, at: short(head), rev: undefined });

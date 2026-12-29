@@ -1,6 +1,8 @@
 // The contract between the renderer and the main process. All paths are workspace
 // root-relative with a leading "/" unless stated otherwise.
 
+import type { LngLat, MapEntry, MapItem, Shape } from '../core/mapitem';
+
 export interface WorkspaceInfo {
   root: string;
   name: string;
@@ -67,6 +69,9 @@ export interface Citation {
   quote?: string;
   /** For live code links: the cited lines mapped to where they are now. */
   lines?: { start: number; end: number };
+  /** For links to the map: the heading the link is under and the words on its line. */
+  heading?: string;
+  text?: string;
 }
 
 export interface GitHubAccount {
@@ -113,6 +118,37 @@ export interface Invitation {
   inviter: string;
 }
 
+/** The workspace's map: its items, and the files that couldn't be read as one. */
+export interface MapItems {
+  entries: MapEntry[];
+  unreadable: string[];
+}
+/** A place found by searching the map. */
+export interface MapPlace {
+  name: string;
+  /** Street, city, country. */
+  detail: string;
+  /** What it is, in OpenStreetMap's words ("temple"). */
+  kind: string;
+  at: LngLat;
+  box?: [number, number, number, number];
+  /** Set for a region with a real border, for mapBorder. */
+  border?: string;
+  city?: boolean;
+}
+export interface MapRoad {
+  line: LngLat[];
+  km: number;
+  minutes: number;
+}
+/** Addresses of the map's lookups. */
+export interface MapServices {
+  search: string;
+  border: string;
+  drive: string;
+  walk: string;
+}
+
 export type Terminology = 'simple' | 'git';
 
 export interface Settings {
@@ -135,6 +171,8 @@ export interface Settings {
   /** The Claude panel on the right: open or not, and its width in pixels. */
   claudePanel?: boolean;
   claudeWidth?: number;
+  /** Other addresses for the map's lookups (edited in settings.json). */
+  mapServices?: Partial<MapServices>;
 }
 
 /** Claude apps on this computer and the Locus tools installed in them. */
@@ -264,6 +302,20 @@ export interface Api {
   findNoteById(id: string): Promise<string | null>;
   /** Every reference in every note of the workspace. */
   citations(): Promise<Citation[]>;
+  /** Everything on the workspace's map. */
+  mapItems(): Promise<MapItems>;
+  createMapItem(item: MapItem): Promise<MapEntry>;
+  /** Writes these fields of an item (null takes one away), leaving the others as the file has them. */
+  updateMapItem(path: string, patch: Record<string, unknown>, baseNotes?: string): Promise<MapEntry>;
+  /** Renames an item, its file, the links to it, and their words where they were the old name. */
+  renameMapItem(path: string, name: string, oldName: string): Promise<{ entry: MapEntry; links: number }>;
+  /** Renames a label on every item and in every link. */
+  renameMapLabel(from: string, to: string): Promise<{ items: number; links: number }>;
+  /** Finds places by name on OpenStreetMap, the ones near a point first. */
+  mapSearch(q: string, near?: LngLat): Promise<MapPlace[]>;
+  mapBorder(id: string): Promise<{ shape: Shape; box: [number, number, number, number] } | null>;
+  /** The road between two points; null when there is none. */
+  mapRoad(mode: 'drive' | 'walk', from: LngLat, to: LngLat): Promise<MapRoad | null>;
   /** What a version changed compared with the one before it. */
   versionChanges(sha: string): Promise<FileChange[]>;
 
@@ -275,6 +327,11 @@ export interface Api {
   /** `embeds`: the HTML for each embedded view (by link address), drawn by the app, since only it can draw them. */
   exportNotePage(notePath: string, markdown: string, kind: 'html' | 'pdf', file?: string, embeds?: Record<string, string>): Promise<string | null>;
   /** What an export for someone without Locus would hold. */
+  /**
+   * One web page for a phone: the note and a card for everything it cites on the map, or without a
+   * note the whole map. `pictures` are shrunken ones by workspace path.
+   */
+  exportPhone(notePath: string | null, markdown: string, pictures: Record<string, string>, embeds: Record<string, string>, file?: string): Promise<string | null>;
   planExport(notePath: string, markdown: string, scope: 'linked' | 'workspace'): Promise<ExportSummary>;
   /**
    * Writes that export into a new folder, asking where unless `dest` is given. `embeds`: for each
@@ -320,7 +377,8 @@ export const API_METHODS: (keyof Api)[] = [
   'head', 'versions', 'changesSince', 'uncommitted', 'saveVersion', 'ensureVersion', 'diffHunks',
   'getSettings', 'setSettings', 'pickExternalFiles', 'readExternal', 'fileToken', 'fileStamp', 'openExternally', 'setTitleBarColors',
   'renameFile', 'restoreVersion', 'undoRestore', 'findMoved', 'citations', 'versionChanges', 'updateLinks', 'undoLinkUpdate', 'ensureNoteId', 'findNoteById',
-  'exportNotePage', 'planExport', 'writeExport', 'exportPackage', 'importPackage', 'openDemo', 'createDemo', 'sharingStatus', 'sync', 'conflictSides', 'resolveConflict', 'finishSync', 'abortSync',
+  'mapItems', 'createMapItem', 'updateMapItem', 'renameMapItem', 'renameMapLabel', 'mapSearch', 'mapBorder', 'mapRoad',
+  'exportNotePage', 'exportPhone', 'planExport', 'writeExport', 'exportPackage', 'importPackage', 'openDemo', 'createDemo', 'sharingStatus', 'sync', 'conflictSides', 'resolveConflict', 'finishSync', 'abortSync',
   'githubSignInStart', 'githubSignInWait', 'githubSignOut', 'githubShare', 'githubInvite', 'githubPeople', 'githubRepos',
   'githubAcceptInvitation', 'githubClone', 'copyText', 'showInFolder', 'trashFile',
 ];

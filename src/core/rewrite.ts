@@ -1,6 +1,7 @@
 // Rewrites reference paths when files or notes move, so links keep working (link-format §6).
 import { formatDestination, parseDestination, resolvePath } from './link.ts';
 import { extractLinks } from './mdlinks.ts';
+import { isLabels, mapTarget } from './mapitem.ts';
 
 export interface PathChange {
   /** Root-relative path of a file or folder before the move. */
@@ -31,6 +32,8 @@ export function rewriteLinks(md: string, notePath: string, newNotePath: string, 
   for (const link of extractLinks(md)) {
     const ref = parseDestination(link.dest);
     if (!ref || ref.pathKind === 'web' || ref.pathKind === 'external' || !ref.path) continue;
+    // A link to labels names no file.
+    if (isLabels(mapTarget(ref, notePath))) continue;
     const resolved = resolvePath(ref, notePath);
     const target = ref.rev ? null : movedPath(resolved, changes);
     if (!target && !(noteMoved && ref.pathKind === 'relative')) continue;

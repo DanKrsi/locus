@@ -1,6 +1,7 @@
 // Keeping links up to date after a version is saved: rewriting a link's address in a note or
 // flowchart, and renumbering a label that names the old place ("p12", "slide 4", "L20-33").
 import { rewriteCanvas, isCanvas } from './canvas.ts';
+import { isMapItem, rewriteItem } from './mapitem.ts';
 import { escapeLabel, formatSheetRef, type Location } from './link.ts';
 import { extractLinks } from './mdlinks.ts';
 
@@ -76,6 +77,7 @@ function updateMarkdown(md: string, updates: LinkUpdate[]): { text: string; coun
 
 /** Applies link updates to the text of a note or flowchart. `count` is how many links changed. */
 export function updateLinks(path: string, text: string, updates: LinkUpdate[]): { text: string; count: number } {
+  if (isMapItem(path)) return rewriteItem(text, (md) => updateMarkdown(md, updates)) ?? { text, count: 0 };
   if (!isCanvas(path)) return updateMarkdown(text, updates);
   return rewriteCanvas(text, (md) => updateMarkdown(md, updates)) ?? { text, count: 0 };
 }

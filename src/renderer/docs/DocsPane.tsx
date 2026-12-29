@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { basename, isLegacyOffice, parseDestination, type FileKind, type Location } from '../../core/link';
 import type { Citation, Terminology, Version } from '../../shared/api';
 import { api } from '../api';
@@ -17,9 +17,13 @@ import { CiteModeContext, type CiteMode } from '../viewers/CiteButton';
 import { ZoomControl } from '../zoom';
 import { FlowViewer, NoteViewer, type NoteCallbacks } from '../viewers/NoteViewer';
 import { isCanvas } from '../../core/canvas';
-import { ContextMenu, type MenuState } from '../menus';
+import { ContextMenu, type MenuItem, type MenuState } from '../menus';
 import type { CiteMark, RevealRequest, ViewerHandle } from '../viewers/types';
 import { Loading } from '../Loading';
+import { MAP_TAB } from '../maps/store';
+
+/** The map is a large library, so it is loaded when a map is first shown. */
+const MapView = lazy(() => import('../maps/MapView'));
 
 interface Props {
   tabs: DocTab[];
@@ -124,9 +128,11 @@ export function DocsPane(p: Props) {
                 x: e.clientX,
                 y: e.clientY,
                 items: [
+                  ...(t.path === MAP_TAB ? [] : ([
                   { label: 'Copy path', run: () => void api.copyText(t.external ? t.path : t.path.slice(1)) },
                   { label: 'Show in folder', disabled: !!t.rev, run: () => void api.showInFolder(t.path) },
                   'sep',
+                  ] as MenuItem[])),
                   { label: 'Close', run: () => p.onClose(t.id) },
                   { label: 'Close others', disabled: p.tabs.length < 2, run: () => {
                     p.tabs.forEach((o) => o.id !== t.id && p.onClose(o.id));
@@ -136,10 +142,10 @@ export function DocsPane(p: Props) {
                 ],
               });
             }}
-            title={t.path}
+            title={t.path === MAP_TAB ? 'Your map: places, areas and routes' : t.path}
           >
-            <Icon name={t.compare ? 'compare' : kindIcon(t.kind)} size={14} />
-            <span className="title">{basename(t.path)}</span>
+            <Icon name={t.compare ? 'compare' : t.path === MAP_TAB ? 'map' : kindIcon(t.kind)} size={14} />
+            <span className="title">{t.path === MAP_TAB ? 'Map' : basename(t.path)}</span>
             {t.rev && <span className="badge mark">{versionBadge(p.terminology, t.rev, p.versionDate(t.rev))}</span>}
             {t.external && <span className="badge muted">external</span>}
             <span className="close" onMouseDown={(e) => { e.stopPropagation(); p.onClose(t.id); }}><Icon name="x" size={12} /></span>
@@ -157,7 +163,13 @@ export function DocsPane(p: Props) {
           <div className="muted" style={{ fontSize: 12 }}>Ctrl+P to find a file by name</div>
         </div>
       )}
-      {p.tabs.map((t) => (
+      {p.tabs.map((t) => t.path === MAP_TAB ? (
+        <div key={t.id} className={'viewer map-viewer' + (t.id === p.activeId ? '' : ' hidden')}>
+          <Suspense fallback={<div className="empty"><div>Opening the map…</div></div>}>
+            <MapView visible={t.id === p.activeId} />
+          </Suspense>
+        </div>
+      ) : (
         <DocView key={t.id} tab={t} visible={t.id === p.activeId} hop={hop?.id === t.id ? hop : undefined} {...p} />
       ))}
     </div>
@@ -245,6 +257,7 @@ function ViewerBody({ kind, onZoom, noteCallbacks, onEdit, ...props }: BodyProps
     case 'markdown':
       return <NoteViewer {...props} callbacks={noteCallbacks} onEdit={onEdit} />;
     case 'code':
+    case 'map':
       return <CodeViewer {...props} />;
   }
   return <UnsupportedViewer path={props.path} onOpenExternally={() => api.openExternally(props.path)} onCite={props.onCite} handle={props.handle} />;
@@ -352,7 +365,7 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
       />
     );
     body =
-      tab.kind === 'code' || tab.kind === 'markdown' ? (
+      tab.kind === 'code' || tab.kind === 'map' || tab.kind === 'markdown' ? (
         <div className="compare-wrap">
           {head}
           <DiffViewer left={left.data} right={main.data} path={tab.path} reveal={sides.right} />

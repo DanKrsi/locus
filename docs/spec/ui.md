@@ -151,7 +151,8 @@ files is refused rather than written into.
   table insert a row above or below, a column left or right, align the column (left, centre,
   right; the same button again clears it), or delete the row, column or table.
 - The file on disk is the source of truth: only edited lines change; line endings and
-  encoding are preserved. Autosave after a pause, with a small "Saved" toast.
+  encoding are preserved. Autosave after a pause, with a small "Saved" toast. Closing the window
+  saves the last words first; if something can't be saved it says why, and closing again leaves.
 - **Changed outside Locus.** A note or flowchart without unsaved changes shows a change made to
   its file elsewhere (Claude, another editor, a sync) as soon as it is seen. One with unsaved
   changes is never written over. Before every save Locus checks that the file still holds what it
@@ -367,7 +368,7 @@ Obsidian's Canvas uses), so they open in Obsidian too. Locus adds fields Obsidia
 `shape`, and for arrows `route`, `style` and bend `points`. Files are written one box or arrow
 per line, so diffs stay readable.
 
-- **New flowchart** (flowchart icon in the tab row, or the empty pane). The left-hand
+- **New flowchart** (the **+** in the tab row, or the empty pane). The left-hand
   **Open** lists flowcharts with notes; links to a `.canvas` file open it on the left.
 - **Boxes**: process, decision, start/end, input/output, sub-process, note. Add from the
   toolbar (the new box's text is selected, so typing replaces it); change the shape of a selected
@@ -391,6 +392,32 @@ per line, so diffs stay readable.
   options like `make_reference`), loops and arrows; ELK lays them out (loop-backs routed dashed up
   the loop side) and every citation is verified.
 - Not yet: tour mode, hover cards and Fix links for flowcharts.
+
+### 4.8.1 The map
+
+One map per workspace: places, areas and routes, each a small `.mapitem` file in `maps/`
+(link format §8). The **+** in the note tab row offers a note, a flowchart or a map item.
+
+- **One Map tab** on the right. A link to an item or a label moves that map there (animated); it
+  never opens a second tab, and touring works the same way. An empty label or a deleted item says so.
+- **Pin card**: picture, words, labels, files (open in the viewer), Cited in (its own links, and
+  those through a label; each goes to the line), Cite in note, Edit, Google Maps. The map moves if
+  the card would run over its edge.
+- **Corner button**: Only this (default), This note, Whole workspace; everything beyond the link's own
+  target is fainter. Labels switch on and off, any or all of them, and what they show can be cited.
+- **Ctrl+click** pins to pick several; Cite together asks for a label, puts it on each and links to it.
+- **Map items tab** on the left: list with filter and labels, tick several to label them, Rename label
+  (updates every item and link). The form saves as you type; notes are the notes editor, with
+  citations. Click the map, search, or right-click the map to place something.
+- **Areas** take a region's real border from search, or the frame of what the map shows.
+- **Routes**: a new one brings every place into view, to pick stops from. Stops in order (drag or arrows), each leg by car, foot, flight, or train or bus. Driving and
+  walking follow roads with distance and time; the rest have a typed time.
+- Citing while the Map items list is in front goes to the note last in front.
+- The Map tab is not counted out by the tab limit. A file that can't be read is said once, until it is mended.
+- Nothing is written until an item is made. Without a connection the pins still show, and a notice
+  says why the map behind them doesn't.
+- Free OpenStreetMap services, overridable in settings.json (`mapServices`: search, border, drive, walk).
+- Claude adds items with `write_map_items`.
 
 ### 4.9 Embedded views
 
@@ -683,6 +710,15 @@ One file: the note formatted as it looks in the app, with its pictures and embed
 heading, anything else at the file. A section link stays inside the page. The recorded version
 isn't part of the link, so what opens is the file as it is now. The PDF is printed by Locus
 itself, with no print dialog (Letter paper, 0.7 inch margins).
+
+### 7.1.1 For your phone
+
+**Export for your phone…** (note tab menu; **Export the map for your phone…** on the Map items tab):
+one HTML page with the note, then a card for everything it cites on the map in date order: words,
+shrunken pictures, stops and times, and **Open in Google Maps**. It reads without a connection.
+Attached files are named, not included.
+
+In the other exports a link to a place, area or route opens Google Maps, and a label is plain text.
 
 ### 7.2 For someone without Locus
 

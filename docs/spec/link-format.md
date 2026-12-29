@@ -193,3 +193,18 @@ document or a spreadsheet shows what it cites in the note instead of linking to 
 - **Export → GitHub permalinks** rewrites references to
   `https://github.com/<owner>/<repo>/blob/<sha>/<path>#L12-L18` for sharing outside the app.
 - **Export → portable** copies external files into the workspace and rewrites the links.
+
+## 8. The map
+
+    [Fushimi Inari](</maps/Fushimi Inari.mapitem#id=k3v9x0a2m1qz>)
+    [Day 2](/maps#label=Day%202)
+    [Dinner in Kyoto](/maps#label=Kyoto&label=food&match=all)
+
+An item link names its file and the item's identity (`locusId` in the file); the identity wins when
+both are known, so a rename outside Locus doesn't break it. A label link shows every item carrying the
+label; several labels mean any of them, or all with `match=all`. Neither records a version.
+
+A `.mapitem` file is JSON, one field per line: `type` (`place`, `area`, `route`), `name`, `icon`,
+`color`, `labels`, `date`, `time`, `notes` (markdown), `pictures`, `files` (workspace paths), and
+`at` [lon, lat], or `box` [west, south, east, north] with an optional GeoJSON `shape`, or `stops`
+(`{item}` or `{name, at}`) with `legs` (`{mode, key, line, km, minutes}`). Fields Locus doesn't know are kept.

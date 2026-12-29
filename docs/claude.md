@@ -40,4 +40,5 @@ Then, in a workspace folder, ask: "give me a tour of this codebase as a Locus no
 | `make_reference` | Verified link to lines, a PDF page or quoted passage, a cell range, a heading or a past version; says when the same quote is on other pages |
 | `validate_note` / `write_note` | Check every link in a note or flowchart (moved, changed, broken) / save a note and check it |
 | `write_flowchart` | Draw a flowchart from boxes, loops and arrows: laid out automatically, with verified citations in the boxes |
+| `write_map_items` | Put places, areas and routes on the workspace's map: positions, borders and roads are looked up on OpenStreetMap, never guessed; returns the link to each |
 | `file_history`, `init_workspace` | Versions of a file; set up history for a plain folder |

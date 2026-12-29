@@ -61,6 +61,8 @@ function toolLine(name: string, input: Record<string, unknown>): string | null {
       return `Wrote ${str(input.path)}`;
     case 'write_flowchart':
       return `Wrote the flowchart ${str(input.path)}`;
+    case 'write_map_items':
+      return `Put ${mapNames(input)} on the map`;
     case 'file_history':
       return `Looked at the history of ${str(input.path)}`;
     case 'Read':
@@ -91,6 +93,12 @@ function toolLine(name: string, input: Record<string, unknown>): string | null {
   }
 }
 
+/** "Tokyo Tower, Kansai and 3 more". */
+function mapNames(input: Record<string, unknown>): string {
+  const names = (Array.isArray(input.items) ? input.items : []).map((i) => str((i as { name?: unknown } | null)?.name)).filter(Boolean);
+  return shortText(names.slice(0, 3).join(', '), 80) + (names.length > 3 ? ` and ${names.length - 3} more` : '') || 'places';
+}
+
 /** What Claude is asking to do, finishing "Allow Claude to …?". */
 function askLine(item: Extract<ChatItem, { t: 'ask' }>): string {
   const i = item.input;
@@ -108,6 +116,8 @@ function askLine(item: Extract<ChatItem, { t: 'ask' }>): string {
       return `write the note ${str(i.path)}`;
     case 'write_flowchart':
       return `write the flowchart ${str(i.path)}`;
+    case 'write_map_items':
+      return `put ${mapNames(i)} on the map`;
     case 'Write':
       return `write ${fileName(i.file_path)}`;
     case 'Edit':

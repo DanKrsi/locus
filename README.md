@@ -31,6 +31,11 @@ time and you're back there, highlighted and centred:
 | **Slides, images, recordings** | the slide, the words or area on it, the second |
 | **The past** | any earlier version of a file |
 
+## A map for trips and places
+
+Plan a trip in a note: click a place, a day or a route and the map beside it flies there. Pins hold
+notes, pictures and bookings, labels tie places together, and one export puts it all on your phone.
+
 ## Flowcharts that cite the code
 
 Draw boxes, decisions and nested loops, route the arrows how you like, and put citations right

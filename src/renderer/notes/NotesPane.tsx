@@ -1,6 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { EditorView } from '@codemirror/view';
-import { isolateHistory } from '@codemirror/commands';
 import { basename, dirname, formatReference, slugify, stem } from '../../core/link';
 import { api } from '../api';
 import { decodeText } from '../files';
@@ -29,6 +28,10 @@ import {
   type NoteEditorOptions,
 } from './editor';
 import { cellEditor, insertTable } from './tables';
+import { replaceText } from './replaceText';
+import { isMapItem } from '../../core/mapitem';
+import { MapEditor } from '../maps/MapEditor';
+import { MAP_TAB, editItem, entryOf, flushMap, loadMap, mapState, mapUnsaved, setMap } from '../maps/store';
 import { setEditorZoom, ZoomControl } from '../zoom';
 import { isCanvas, newCanvas, parseCanvas, serializeCanvas } from '../../core/canvas';
 import { addNoteId, joinNoteId, readNoteId, splitNoteId } from '../../core/noteid';
@@ -52,6 +55,12 @@ export interface NotesHandle {
   open(path: string): Promise<EditorView | null>;
   newNote(): Promise<EditorView | null>;
   newFlowchart(): Promise<void>;
+  /** Opens the map item editor (its list, or the item being edited). */
+  openMapEditor(): void;
+  /** Whether anything typed is not in its file yet. */
+  unsaved(): boolean;
+  /** The note or flowchart last in front, for citing while the map items are. */
+  lastNote(): string | null;
   /** Saves every open note; false when one changed outside Locus and waits for the user to choose. */
   saveAll(): Promise<boolean>;
   /** Re-render references (after link checks or version changes). */
@@ -90,6 +99,8 @@ interface Props {
   onLinkSection(): void;
   /** Opens the file browser for notes and flowcharts. */
   onOpen(): void;
+  /** Shows the map on the right. */
+  onOpenMap(): void;
   /** Zoom of the notes editor, separate from the documents'. */
   zoom: number;
   onZoom(z: number): void;
@@ -102,7 +113,7 @@ interface Props {
   /** How many links in other notes point at this file. */
   linksTo(path: string): number;
   /** Exports a note as a web page or a PDF; `text` is what the tab shows now. */
-  onExport(path: string, text: string, kind: 'html' | 'pdf' | 'folder'): void;
+  onExport(path: string, text: string, kind: 'html' | 'pdf' | 'folder' | 'phone'): void;
   /** Opens a note's file as it is on disk in the viewer (to compare with unsaved changes). */
   onShowFile(path: string): void;
 }
@@ -160,22 +171,6 @@ function mergeNote(base: string, mine: string, theirs: string) {
   return { ...r, text: mine.endsWith('\n') ? r.text : r.text.replace(/\n$/, '') };
 }
 
-/** Changes the editor to `text` in one step (so Ctrl+Z undoes it), touching only what differs. */
-function replaceText(view: EditorView, text: string) {
-  const old = view.state.sliceDoc();
-  if (old === text) return;
-  const max = Math.min(old.length, text.length);
-  let start = 0;
-  while (start < max && old.charCodeAt(start) === text.charCodeAt(start)) start++;
-  let end = 0;
-  while (end < max - start && old.charCodeAt(old.length - 1 - end) === text.charCodeAt(text.length - 1 - end)) end++;
-  view.dispatch({
-    changes: { from: start, to: old.length - end, insert: text.slice(start, text.length - end) },
-    // Its own undo step, never joined to typing just before it.
-    annotations: isolateHistory.of('full'),
-  });
-}
-
 export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, ref) {
   const [tabs, setTabs] = useState<NoteTab[]>([]);
   const [active, setActive] = useState<string | null>(null);
@@ -188,6 +183,9 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
   tabsRef.current = tabs;
   const activeRef = useRef(active);
   activeRef.current = active;
+  /** The editor of the map item's notes, while one is open in the Map items tab. */
+  const itemView = useRef<EditorView | null>(null);
+  const lastNote = useRef<string | null>(null);
   const autosaveRef = useRef(p.autosave);
   autosaveRef.current = p.autosave;
 
@@ -404,7 +402,22 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
     for (let i = 0; !flows.current.get(path)?.handle && i < 120; i++) await new Promise((r) => requestAnimationFrame(r));
   };
 
+  const openMapEditor = () => {
+    setTabs((ts) => (ts.some((t) => t.path === MAP_TAB) ? ts : [...ts, { id: newId(), path: MAP_TAB, dirty: false }]));
+    setActive(MAP_TAB);
+  };
+
+  /** Opens a map item in the Map items tab; the list when it can't be found. */
+  const openItem = async (path: string) => {
+    if (!mapState().entries.some((e) => e.path === path)) await loadMap();
+    const e = mapState().entries.find((x) => x.path === path);
+    if (e) editItem(e.id);
+    else p.toast(`Couldn't open ${basename(path)}`);
+  };
+
   const open = (path: string): Promise<EditorView | null> => {
+    if (path === MAP_TAB) return Promise.resolve(openMapEditor()).then(() => null);
+    if (isMapItem(path)) return openItem(path).then(() => null);
     if (isCanvas(path)) return openFlow(path).then(() => null);
     const existing = docs.current.get(path);
     if (existing) {
@@ -468,6 +481,8 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
 
   /** Closes a tab, saving it first unless `discard` is set; false when it has to stay open. */
   const close = async (path: string, discard = false): Promise<boolean> => {
+    if (path === MAP_TAB) await flushMap();
+    if (lastNote.current === path) lastNote.current = null;
     const fl = flows.current.get(path);
     if (fl) {
       if (discard) clearTimeout(fl.timer);
@@ -537,8 +552,20 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
     return true;
   };
 
+  const closeOthers = async (path: string) => {
+    setActive(path);
+    for (const other of tabsRef.current) if (other.path !== path) await close(other.path);
+  };
+
   const tabMenu = (t: NoteTab): MenuItem[] => {
     const path = t.path;
+    if (path === MAP_TAB)
+      return [
+        { label: 'Close', run: () => void close(path) },
+        { label: 'Close others', disabled: tabs.length < 2, run: () => void closeOthers(path) },
+        'sep',
+        { label: 'Export the map for your phone…', run: () => void flushMap().then(() => p.onExport(MAP_TAB, '', 'phone')) },
+      ];
     const kind = isCanvas(path) ? 'flowchart' : 'note';
     return [
       { label: 'Save', disabled: !t.dirty, run: () => void save(path, true) },
@@ -588,6 +615,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       'sep',
       { label: 'Export as a web page…', disabled: isCanvas(path), run: () => p.onExport(path, textOnScreen(path), 'html') },
       { label: 'Export as PDF…', disabled: isCanvas(path), run: () => p.onExport(path, textOnScreen(path), 'pdf') },
+      { label: 'Export for your phone…', disabled: isCanvas(path), run: () => p.onExport(path, textOnScreen(path), 'phone') },
       { label: 'Export for someone without Locus…', disabled: isCanvas(path), run: () => p.onExport(path, textOnScreen(path), 'folder') },
       'sep',
       { label: 'Show in folder', run: () => void save(path).then(() => api.showInFolder(path)) },
@@ -596,10 +624,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       {
         label: 'Close others',
         disabled: tabs.length < 2,
-        run: async () => {
-          setActive(path);
-          for (const other of tabsRef.current) if (other.path !== path) await close(other.path);
-        },
+        run: () => void closeOthers(path),
       },
       'sep',
       {
@@ -663,6 +688,23 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
     await openFlow(path);
   };
 
+  /** The file of the map item whose notes are open, when the Map items tab shows one. */
+  const itemPath = () => (itemView.current ? (entryOf(mapState().editing)?.path ?? null) : null);
+
+  /** The + button: what can be started. */
+  const plusMenu = (e: React.MouseEvent) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({
+      x: r.left,
+      y: r.bottom + 2,
+      items: [
+        { label: 'Note', icon: 'note', hint: 'Ctrl+N', run: () => void newNote() },
+        { label: 'Flowchart', icon: 'flow', run: () => void newFlowchart() },
+        { label: 'Map item', icon: 'pin', hint: 'place, area or route', run: () => { setMap({ editing: null }); openMapEditor(); p.onOpenMap(); } },
+      ],
+    });
+  };
+
   const zoomRef = useRef(p.zoom);
   zoomRef.current = p.zoom;
   useEffect(() => {
@@ -670,44 +712,48 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
   }, [p.zoom]);
 
   useImperativeHandle(ref, () => ({
-    activeView: () => (active ? docs.current.get(active)?.view ?? null : null),
+    activeView: () => (active === MAP_TAB ? itemView.current : active ? docs.current.get(active)?.view ?? null : null),
     activeFlow: () => (active ? flows.current.get(active)?.handle ?? null : null),
     zoomFlow: (dir) => {
       const h = active ? flows.current.get(active)?.handle : null;
       h?.zoom(dir);
       return !!h;
     },
-    activePath: () => active,
-    viewOf: (path) => docs.current.get(path)?.view ?? null,
+    activePath: () => (active === MAP_TAB ? itemPath() : active),
+    viewOf: (path) => (path === itemPath() ? itemView.current : docs.current.get(path)?.view ?? null),
     openPaths: () => [...docs.current.keys(), ...flows.current.keys()],
-    activeText: () => (active && !isCanvas(active) ? textOnScreen(active) : ''),
+    activeText: () => (active === MAP_TAB ? (itemView.current ? docText(itemView.current) : '') : active && !isCanvas(active) ? textOnScreen(active) : ''),
+    openMapEditor,
+    lastNote: () => (tabsRef.current.some((t) => t.path === lastNote.current) ? lastNote.current : (tabsRef.current.filter((t) => t.path !== MAP_TAB).at(-1)?.path ?? null)),
     open,
     newNote,
     newFlowchart,
+    unsaved: () => mapUnsaved() || tabsRef.current.some((t) => t.dirty),
     saveAll: async () => {
-      let ok = true;
+      let ok = await flushMap();
       for (const path of [...docs.current.keys(), ...flows.current.keys()]) if (!(await save(path))) ok = false;
       return ok;
     },
     refresh: () => {
       for (const d of docs.current.values()) d.view.dispatch({ effects: refreshEffect.of(null) });
       for (const fl of flows.current.values()) fl.handle?.refresh();
+      itemView.current?.dispatch({ effects: refreshEffect.of(null) });
     },
     revealHeading: (path, slug) => {
-      const d = docs.current.get(path);
-      if (!d) return;
-      const doc = d.view.state.doc;
+      const view = path === itemPath() ? itemView.current : docs.current.get(path)?.view;
+      if (!view) return;
+      const doc = view.state.doc;
       for (let l = 1; l <= doc.lines; l++) {
         const line = doc.line(l);
         const m = line.text.match(/^#{1,6}\s+(.*)$/);
         if (m && slugify(m[1]) === slug) {
-          flashRange(d.view, line.from, line.to);
+          flashRange(view, line.from, line.to);
           return;
         }
       }
     },
     handleMove: (from, to) => {
-      const moved = (p: string) => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);
+      const moved = (p: string) => (p === MAP_TAB ? p : p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);
       const next = new Map<string, Doc>();
       for (const [p, d] of docs.current) {
         d.path = moved(p);
@@ -740,6 +786,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
         flows.current.get(path)?.handle?.revealLine(line);
         return;
       }
+      if (isMapItem(path)) return openItem(path);
       const view = await open(path);
       if (view) requestAnimationFrame(() => flashLine(view, line));
     },
@@ -792,7 +839,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
   useEffect(() => {
     (async () => {
       for (const path of p.initialPaths) await open(path);
-      if (p.initialActive && docs.current.has(p.initialActive)) setActive(p.initialActive);
+      if (p.initialActive && (docs.current.has(p.initialActive) || p.initialActive === MAP_TAB)) setActive(p.initialActive);
     })();
     return () => {
       for (const d of docs.current.values()) d.view.destroy();
@@ -804,15 +851,22 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
     p.onSessionChange(tabs.map((t) => t.path), active);
   }, [tabs, active]);
 
+  // The map draws the item being edited, and "This note" is the note last in front.
+  useEffect(() => {
+    if (active && active !== MAP_TAB) lastNote.current = active;
+    setMap({ editorOpen: active === MAP_TAB, ...(active === MAP_TAB ? {} : { placing: null, ...(active ? { note: active } : {}) }) });
+  }, [active]);
+
   useEffect(() => {
     const fl = active ? flows.current.get(active) : undefined;
     if (fl?.handle) setFlowZoom(fl.handle.getZoom());
     p.onActiveChange(active);
-    showFormat(active ? docs.current.get(active)?.view : null);
+    showFormat(active === MAP_TAB ? itemView.current : active ? docs.current.get(active)?.view : null);
     if (active) requestAnimationFrame(() => docs.current.get(active)?.view.requestMeasure());
   }, [active]);
 
-  const view = () => (active ? docs.current.get(active)?.view ?? null : null);
+  const view = () => (active === MAP_TAB ? itemView.current : active ? docs.current.get(active)?.view ?? null : null);
+  const activeIsMap = active === MAP_TAB;
   const conflictTab = tabs.find((t) => t.path === active);
   const activeIsFlow = !!active && isCanvas(active);
   const run = (fn: (v: EditorView) => unknown) => () => {
@@ -846,6 +900,51 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
     );
   };
 
+  /** The formatting buttons: over a note, or over the notes of a map item. */
+  const toolbar = (inItem = false) => (
+    <div className="toolbar" style={{ display: activeIsFlow ? 'none' : undefined }}>
+      <select
+        title={fmt.blocks && fmt.text ? 'Paragraph style' : `Paragraph style · not in a ${fmt.blocks ? 'code block' : 'table cell'}`}
+        disabled={!fmt.blocks || !fmt.text}
+        value={fmt.heading}
+        onChange={(e) => {
+          const v = view();
+          if (v) setHeading(v, Number(e.target.value));
+        }}
+      >
+        <option value="0">Paragraph</option>
+        {[1, 2, 3, 4, 5, 6].map((l) => <option key={l} value={l}>Heading {l}</option>)}
+      </select>
+      <div className="sep" />
+      {format('bold', 'Bold (Ctrl+B)', (v) => toggleWrap(v, '**'), fmt.bold, 'text')}
+      {format('italic', 'Italic (Ctrl+I)', (v) => toggleWrap(v, '*'), fmt.italic, 'text')}
+      {format('strike', 'Strikethrough (Alt+Shift+5)', (v) => toggleWrap(v, '~~'), fmt.strike, 'text')}
+      {format('inlineCode', 'Inline code (Ctrl+E)', (v) => toggleWrap(v, '`'), fmt.code, 'text')}
+      {format('codeBlock', 'Code block (Ctrl+Shift+K)', (v) => toggleCodeBlock(v), fmt.codeBlock, 'blocks')}
+      <div className="sep" />
+      {format('list', 'Bulleted list (Ctrl+Shift+]) · Tab nests', (v) => toggleLinePrefix(v, '- '), fmt.list === 'bullet', 'both')}
+      {format('numList', 'Numbered list (Ctrl+Shift+[) · Tab nests', (v) => toggleLinePrefix(v, '1. '), fmt.list === 'number', 'both')}
+      {format('task', 'Task list (Ctrl+Shift+X)', (v) => toggleLinePrefix(v, '- [ ] '), fmt.list === 'task', 'both')}
+      {format('quote', 'Quote (Ctrl+Shift+Q)', (v) => toggleLinePrefix(v, '> '), fmt.quote, 'blocks')}
+      {format('table', 'Table (Ctrl+T)', (v) => insertTable(v), false, 'blocks')}
+      {format('hr', 'Horizontal rule', insertRule, false, 'blocks')}
+      {format('link', 'Web link (Ctrl+K)', insertLink, false, 'text')}
+      <div className="sep" />
+      <button className="icon" title="Link to a section of a note (Ctrl+Alt+L)" onMouseDown={(e) => e.preventDefault()} onClick={p.onLinkSection}>
+        <Icon name="bookmark" />
+      </button>
+      <div className="sep" />
+      {tool('undo', 'Undo (Ctrl+Z)', editorUndo, false, !fmt.canUndo)}
+      {tool('redo', 'Redo (Ctrl+Y)', editorRedo, false, !fmt.canRedo)}
+      <div className="spacer" />
+      {!inItem && (
+        <button className={'pill' + (p.touring ? ' active' : '')} title="Step through this note's references (Ctrl+Shift+T)" onClick={p.onTour}>
+          <Icon name="presentation" /> Tour
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="pane" style={{ flex: 1 }}>
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
@@ -856,7 +955,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
           <div
             key={t.id}
             className={'tab' + (t.path === active ? ' active' : '') + (dropBefore === t.id ? ' drop-before' : '')}
-            title={t.path}
+            title={t.path === MAP_TAB ? 'The places, areas and routes on your map' : t.path}
             draggable
             onDragStart={(e) => {
               dragged.current = t.id;
@@ -884,7 +983,8 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
               setMenu({ x: e.clientX, y: e.clientY, items: tabMenu(t) });
             }}
           >
-            <span className="title">{basename(t.path)}</span>
+            {t.path === MAP_TAB && <Icon name="map" size={14} />}
+            <span className="title">{t.path === MAP_TAB ? 'Map items' : basename(t.path)}</span>
             {t.conflict ? (
               <span className="dot conflict" title="Changed outside Locus while you had unsaved changes: choose what to keep">!</span>
             ) : t.dirty ? (
@@ -895,8 +995,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
           </div>
         ))}
         <button className="tab-add" title="Open a note or flowchart to edit (Ctrl+O)" onClick={p.onOpen}><Icon name="folderOpen" size={14} /> Open</button>
-        <button className="tab-add" title="New note (Ctrl+N)" onClick={() => void newNote()}><Icon name="plus" size={14} /></button>
-        <button className="tab-add" title="New flowchart" onClick={() => void newFlowchart()}><Icon name="flow" size={14} /></button>
+        <button className="tab-add" title="New note, flowchart or map item (Ctrl+N makes a note)" aria-haspopup="menu" onClick={plusMenu}><Icon name="plus" size={14} /></button>
         <div className="spacer" />
         {activeIsFlow ? (
           <ZoomControl zoom={flowZoom} onZoom={(z) => flows.current.get(active!)?.handle?.setZoom(z)} label="Flowchart" />
@@ -904,45 +1003,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
           <ZoomControl zoom={p.zoom} onZoom={p.onZoom} label="Notes" />
         )}
       </div>
-      <div className="toolbar" style={{ display: activeIsFlow ? 'none' : undefined }}>
-        <select
-          title={fmt.blocks && fmt.text ? 'Paragraph style' : `Paragraph style · not in a ${fmt.blocks ? 'code block' : 'table cell'}`}
-          disabled={!fmt.blocks || !fmt.text}
-          value={fmt.heading}
-          onChange={(e) => {
-            const v = view();
-            if (v) setHeading(v, Number(e.target.value));
-          }}
-        >
-          <option value="0">Paragraph</option>
-          {[1, 2, 3, 4, 5, 6].map((l) => <option key={l} value={l}>Heading {l}</option>)}
-        </select>
-        <div className="sep" />
-        {format('bold', 'Bold (Ctrl+B)', (v) => toggleWrap(v, '**'), fmt.bold, 'text')}
-        {format('italic', 'Italic (Ctrl+I)', (v) => toggleWrap(v, '*'), fmt.italic, 'text')}
-        {format('strike', 'Strikethrough (Alt+Shift+5)', (v) => toggleWrap(v, '~~'), fmt.strike, 'text')}
-        {format('inlineCode', 'Inline code (Ctrl+E)', (v) => toggleWrap(v, '`'), fmt.code, 'text')}
-        {format('codeBlock', 'Code block (Ctrl+Shift+K)', (v) => toggleCodeBlock(v), fmt.codeBlock, 'blocks')}
-        <div className="sep" />
-        {format('list', 'Bulleted list (Ctrl+Shift+]) · Tab nests', (v) => toggleLinePrefix(v, '- '), fmt.list === 'bullet', 'both')}
-        {format('numList', 'Numbered list (Ctrl+Shift+[) · Tab nests', (v) => toggleLinePrefix(v, '1. '), fmt.list === 'number', 'both')}
-        {format('task', 'Task list (Ctrl+Shift+X)', (v) => toggleLinePrefix(v, '- [ ] '), fmt.list === 'task', 'both')}
-        {format('quote', 'Quote (Ctrl+Shift+Q)', (v) => toggleLinePrefix(v, '> '), fmt.quote, 'blocks')}
-        {format('table', 'Table (Ctrl+T)', (v) => insertTable(v), false, 'blocks')}
-        {format('hr', 'Horizontal rule', insertRule, false, 'blocks')}
-        {format('link', 'Web link (Ctrl+K)', insertLink, false, 'text')}
-        <div className="sep" />
-        <button className="icon" title="Link to a section of a note (Ctrl+Alt+L)" onMouseDown={(e) => e.preventDefault()} onClick={p.onLinkSection}>
-          <Icon name="bookmark" />
-        </button>
-        <div className="sep" />
-        {tool('undo', 'Undo (Ctrl+Z)', editorUndo, false, !fmt.canUndo)}
-        {tool('redo', 'Redo (Ctrl+Y)', editorRedo, false, !fmt.canRedo)}
-        <div className="spacer" />
-        <button className={'pill' + (p.touring ? ' active' : '')} title="Step through this note's references (Ctrl+Shift+T)" onClick={p.onTour}>
-          <Icon name="presentation" /> Tour
-        </button>
-      </div>
+      {!activeIsMap && toolbar()}
       {conflictTab?.conflict && (
         <div className="notice danger conflict-notice">
           <div className="notice-body">
@@ -967,10 +1028,11 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
         <div className="empty">
           <h3>No note open</h3>
           <div>Open a note or flowchart to edit, or start a new one.</div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
             <button className="primary" onClick={p.onOpen}><Icon name="folderOpen" /> Open</button>
             <button className="outline" onClick={() => void newNote()}><Icon name="plus" /> New note</button>
             <button className="outline" onClick={() => void newFlowchart()}><Icon name="flow" /> New flowchart</button>
+            <button className="outline" onClick={() => { openMapEditor(); p.onOpenMap(); }}><Icon name="map" /> Map items</button>
           </div>
           <div className="muted" style={{ fontSize: 12 }}>Ctrl+O to find a file by name</div>
         </div>
@@ -996,7 +1058,22 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
           </div>
         );
       })}
-      {tabs.filter((t) => !isCanvas(t.path)).map((t) => (
+      {tabs.some((t) => t.path === MAP_TAB) && (
+        <div className="map-editor-wrap" style={{ display: activeIsMap ? 'flex' : 'none' }}>
+          <MapEditor
+            toolbar={activeIsMap ? toolbar(true) : null}
+            callbacks={p.callbacks}
+            saveImage={saveImage}
+            zoom={p.zoom}
+            onView={(v) => {
+              itemView.current = v;
+              if (activeRef.current === MAP_TAB) showFormat(v);
+            }}
+            onCursor={() => activeRef.current === MAP_TAB && showFormat(itemView.current)}
+          />
+        </div>
+      )}
+      {tabs.filter((t) => !isCanvas(t.path) && t.path !== MAP_TAB).map((t) => (
         <div
           key={t.id}
           className="editor-wrap"

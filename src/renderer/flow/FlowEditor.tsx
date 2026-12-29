@@ -31,10 +31,9 @@ import {
 import '@xyflow/react/dist/style.css';
 import { EditorState, Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
-import { fileKind } from '../../core/link';
 import { extractLinks } from '../../core/mdlinks';
 import { parseCanvas, serializeCanvas, type CanvasDoc, type CanvasEdge, type CanvasNode, type Route, type Shape, type Side } from '../../core/canvas';
-import { Icon, iconSvg, kindIcon } from '../icons';
+import { Icon, iconSvg, pathIcon } from '../icons';
 import { inlineEditorExtensions, insertReference, linkInfoFromMd, type NoteEditorOptions } from '../notes/editor';
 import { stepZoom } from '../zoom';
 import { curvePath, elbowRoute, midpoint, roundedPath, snap, type P } from './paths';
@@ -194,7 +193,7 @@ function BoxText({ text }: { text: string }) {
         onMouseDown={(e) => e.stopPropagation()}
         onClick={follow}
       >
-        <span dangerouslySetInnerHTML={{ __html: iconSvg(kindIcon(fileKind(info.ref.path))) }} />
+        <span dangerouslySetInnerHTML={{ __html: iconSvg(pathIcon(info.ref.path)) }} />
         {info.label}
       </span>,
     );

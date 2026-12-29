@@ -23,6 +23,8 @@ import { isCanvas, parseCanvas, serializeCanvas, type Shape } from '../core/canv
 import { layoutDraft, type DraftArrow, type DraftLoop } from '../core/flowLayout';
 import { findQuote } from '../core/quote';
 import { mapLines } from '../core/remap';
+import { isLabels, isMapItem, itemLinks, labelsName, mapReference, mapTarget, parseItem, targetItems } from '../core/mapitem';
+import { readMapItems } from './mapitems';
 import * as git from '../main/git';
 import { NO_TEXT_LAYER, readPdf, readWorkbook, type PdfPage } from './reader';
 import { findShape, findSlide, readDeck, readSlides } from '../core/slides';
@@ -94,7 +96,7 @@ export function wsPath(ws: Workspace, path: string): string {
   return normalizePath(p);
 }
 
-function absPath(ws: Workspace, path: string): string {
+export function absPath(ws: Workspace, path: string): string {
   const full = resolve(ws.root, '.' + path);
   const rel = relative(ws.root, full);
   if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`Path is outside the workspace: ${path}`);
@@ -177,6 +179,12 @@ export interface ReferenceResult {
 export async function makeReference(ws: Workspace, req: ReferenceRequest): Promise<ReferenceResult> {
   const path = wsPath(ws, req.path);
   const kind = fileKind(path);
+  // Something on the map is found by its identity; it has no place inside and no version to pin.
+  if (kind === 'map' && !req.version) {
+    const e = (await readMapItems(ws)).find((x) => x.path.toLowerCase() === path.toLowerCase());
+    if (!e?.item.locusId) throw new Error(`${path} isn't on the map; write_map_items adds places, areas and routes`);
+    return { markdown: formatReference(req.label ?? e.item.name, mapReference({ path: e.path, id: e.id })), location: `the ${e.item.type} on the map`, version: 'live', notes: [] };
+  }
   const pinned = req.version && req.version !== 'live' ? await git.resolveRev(ws.root, req.version) : undefined;
   if (!(await fileExists(ws, path, pinned))) throw new Error(`${path} doesn't exist${pinned ? ' in that version' : ''}`);
   const notes: string[] = [];
@@ -413,6 +421,11 @@ async function checkReference(
     const note = new TextDecoder().decode(await readBytes(ws, notePath).catch(() => new Uint8Array()));
     return headingExists(note, ref.loc.heading) ? { status: 'ok' } : { status: 'broken', detail: `No heading #${ref.loc.heading} in this note` };
   }
+  const map = mapTarget(ref, notePath);
+  if (map) {
+    if (targetItems(await readMapItems(ws), map).length) return { status: 'ok' };
+    return { status: 'broken', detail: isLabels(map) ? `Nothing on the map carries ${labelsName(map)}` : `${map.path} isn't on the map` };
+  }
   const path = resolvePath(ref, notePath);
   const rev = ref.rev;
   const warnings: string[] = [];
@@ -543,6 +556,10 @@ function headingExists(md: string, slug: string): boolean {
 
 /** Checks a note or a flowchart; in a flowchart, a link's line is the line of its box. */
 export async function validateFile(ws: Workspace, path: string, text: string): Promise<LinkCheck[]> {
+  if (isMapItem(path)) {
+    const line = itemLinks(text)[0]?.noteLine ?? 1;
+    return (await validateNote(ws, path, parseItem(text).notes)).map((c) => ({ ...c, line }));
+  }
   if (!isCanvas(path)) return validateNote(ws, path, text);
   const doc = parseCanvas(text);
   const lines = text.split(/\r?\n/);
@@ -616,6 +633,7 @@ export function describeCanvas(path: string, text: string): string {
 export async function writeNote(ws: Workspace, path: string, content: string): Promise<string> {
   const p = wsPath(ws, path);
   if (isCanvas(p)) throw new Error('Use write_flowchart for .canvas flowcharts');
+  if (isMapItem(p)) throw new Error('Use write_map_items for places, areas and routes');
   if (!/\.md$/i.test(p)) throw new Error('Notes must be .md files');
   const full = absPath(ws, p);
   await fs.mkdir(dirname(full), { recursive: true });

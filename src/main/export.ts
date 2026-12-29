@@ -8,6 +8,7 @@ import { extractLinks } from '../core/mdlinks';
 import { renderMarkdown } from '../core/render';
 import { splitNoteId } from '../core/noteid';
 import { buildPage } from '../core/page';
+import { googleMapsUrl, isLabels, mapTarget, targetItems, type MapEntry, type MapTarget } from '../core/mapitem';
 import * as git from './git';
 
 /** Pictures bigger than this are left out: a note of screenshots would make an unusable file. */
@@ -29,6 +30,14 @@ export interface ExportContext {
   root: string;
   /** The note being exported, as a workspace path. */
   notePath: string;
+  /** What is on the map: a link to one of those goes to Google Maps. */
+  maps?: MapEntry[];
+}
+
+/** Outside Locus a place, area or route opens in Google Maps; a label is just its words. */
+export function mapHref(maps: MapEntry[], t: MapTarget): string | null {
+  const e = isLabels(t) ? undefined : targetItems(maps, t)[0];
+  return e ? googleMapsUrl(maps, e.item) : null;
 }
 
 /** Where a reference points once the note is read outside Locus. */
@@ -38,6 +47,8 @@ export function exportHref(dest: string, ctx: ExportContext): string | null {
   if (ref.pathKind === 'web') return dest;
   // A heading of this note stays an in-page link.
   if (!ref.path) return ref.loc.heading ? `#${ref.loc.heading}` : null;
+  const map = mapTarget(ref, ctx.notePath);
+  if (map) return mapHref(ctx.maps ?? [], map);
   const path = ref.pathKind === 'external' ? ref.path : ctx.root.replace(/[\\/]+$/, '') + resolvePath(ref, ctx.notePath);
   const url = fileUrl(path);
   // A PDF opens at its page; a note at its heading. Nothing else carries its place through a link.

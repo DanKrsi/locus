@@ -9,6 +9,7 @@ test-output/
 .sample-cache/
 test-output-editing/
 test-output-formats/
+test-output-maps*/
 test-output-update/
 test-output-tour/
 test-output-table/

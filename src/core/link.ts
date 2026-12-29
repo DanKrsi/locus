@@ -44,7 +44,7 @@ export interface Reference {
   extra: string[];
 }
 
-export type FileKind = 'pdf' | 'code' | 'sheet' | 'markdown' | 'image' | 'media' | 'slides' | 'doc' | 'other';
+export type FileKind = 'pdf' | 'code' | 'sheet' | 'markdown' | 'image' | 'media' | 'slides' | 'doc' | 'map' | 'other';
 
 const EXT_KIND: Record<string, FileKind> = {
   pdf: 'pdf',
@@ -54,6 +54,7 @@ const EXT_KIND: Record<string, FileKind> = {
   mp3: 'media', m4a: 'media', wav: 'media', ogg: 'media', mp4: 'media', webm: 'media', mov: 'media',
   pptx: 'slides', ppt: 'slides',
   docx: 'doc', doc: 'doc',
+  mapitem: 'map',
 };
 
 /**

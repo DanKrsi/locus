@@ -35,7 +35,7 @@ import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import type { SyntaxNode } from '@lezer/common';
 import { basename, embedKind, escapeLabel, fileKind, isEmbed, parseDestination, splitLinkTarget, type Reference } from '../../core/link';
-import { iconSvg, kindIcon } from '../icons';
+import { iconSvg, pathIcon, type IconName } from '../icons';
 import { tableElement, type EmbedContent } from './embeds';
 import { renderedTables } from './tables';
 import { editorZoom } from '../zoom';
@@ -232,6 +232,9 @@ const renameKeymap = Prec.highest(
 
 /** Inserts a reference at the cursor and opens the rename box over its label. */
 export function insertReference(view: EditorView, build: (label: string) => string, defaultLabel: string) {
+  // Still naming the last link: the next one goes after it, not over its name.
+  const after = finishRename(view, false);
+  if (after) view.dispatch({ changes: { from: view.state.selection.main.head, insert: ' ' }, selection: { anchor: view.state.selection.main.head + 1 }, userEvent: 'input.cite' });
   const sel = view.state.selection.main;
   const selected = view.state.sliceDoc(sel.from, sel.to).trim();
   const label = selected && !selected.includes('\n') && !/[\[\]()]/.test(selected) ? selected : defaultLabel;
@@ -560,7 +563,7 @@ class RefWidget extends WidgetType {
     span.className =
       'cm-ref' + (state === 'broken' ? ' broken' : state === 'gone' ? ' gone' : '') + (this.active ? ' active' : '') + (this.attention ? ' cm-attention' : '');
     if (state !== 'ok' && this.status.reason) span.title = this.status.reason;
-    span.innerHTML = iconSvg(kindIcon(fileKind(this.info.ref.path)));
+    span.innerHTML = iconSvg(pathIcon(this.info.ref.path));
     span.append(this.info.label, ...refBadges(this.status));
     span.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
@@ -617,7 +620,7 @@ function followAt(view: EditorView, pos: number, onFollow: (info: LinkInfo) => v
 /** Stands in for a reference's hidden "[": its file-type icon. */
 class LinkIconWidget extends WidgetType {
   constructor(
-    readonly icon: ReturnType<typeof kindIcon>,
+    readonly icon: IconName,
     readonly cls: string,
     readonly onFollow: (info: LinkInfo) => void,
   ) {
@@ -911,7 +914,7 @@ class EmbedWidget extends WidgetType {
 
     const caption = el('span', 'cm-embed-caption');
     const icon = el('span', 'cm-embed-icon');
-    icon.innerHTML = iconSvg(kindIcon(fileKind(info.ref.path)));
+    icon.innerHTML = iconSvg(pathIcon(info.ref.path));
     const label = el('span', 'cm-embed-label', info.label || basename(info.ref.path));
     label.title = 'Click to open the file at this place';
     label.addEventListener('mousedown', (e) => {
@@ -1225,7 +1228,7 @@ function buildDecorations(view: EditorView, opts: NoteEditorOptions): Preview {
             const mark = web ? '' : status!.state === 'broken' ? ' broken' : status!.state === 'gone' ? ' gone' : '';
             const cls = web ? 'cm-weblink' : 'cm-ref' + mark + (active ? ' active' : '') + (attention ? ' cm-attention' : '');
             conceal(
-              web ? hide : Decoration.replace({ widget: new LinkIconWidget(kindIcon(fileKind(info.ref.path)), cls, opts.onFollow) }),
+              web ? hide : Decoration.replace({ widget: new LinkIconWidget(pathIcon(info.ref.path), cls, opts.onFollow) }),
               info.from,
               info.labelFrom,
             );

@@ -854,6 +854,7 @@ await step('tab menu: rename, save a copy, move, delete', async () => {
   };
   const exists = (path) => win.evaluate((p) => window.api.exists(p), path);
   await win.locator('.tab-add[title^="New note"]').click();
+  await win.getByRole('menuitem', { name: /^Note/ }).click();
   await noteTabs.filter({ hasText: 'Untitled.md' }).waitFor({ timeout: 5000 });
   await pick('Untitled.md', 'Rename…');
   await win.getByLabel('Name', { exact: true }).fill('Scratch');

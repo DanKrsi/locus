@@ -22,6 +22,8 @@ import type { Terminology } from '../../shared/api';
 import { decodeText, loadBytes, type FileSource } from '../files';
 import { iconSvg, kindIcon } from '../icons';
 import { longDate } from '../terms';
+import { byTime, isLabels, mapTarget, routeText, targetItems, targetName, whenText, type MapTarget } from '../../core/mapitem';
+import { mapState } from '../maps/store';
 import { renderThumb } from '../viewers/pdf';
 import { cellKey, loadWorkbook, resolveSheetRef } from '../viewers/sheetModel';
 import { removeLink, renameLink, replaceLink, revealLink, type LinkInfo, type RefStatus } from './editor';
@@ -38,6 +40,8 @@ export interface HoverContext {
   update?(info: LinkInfo): void;
   /** Draws a new box for a link to an area of a PDF page. */
   redraw?(info: LinkInfo): void;
+  /** Opens something on the map in the editor for map items. */
+  editItem?(id: string): void;
   /** Opens the citation editor for this link. */
   edit?(info: LinkInfo, view: EditorView): void;
   /** The check still running behind an unknown status: the card is drawn again when it lands. */
@@ -158,7 +162,57 @@ export function renderHoverCard(info: LinkInfo, view: EditorView, ctx: HoverCont
   return card;
 }
 
+/** The card of a link to the map: the item, or what carries the labels. */
+function fillMapCard(card: HTMLElement, target: MapTarget, info: LinkInfo, view: EditorView, ctx: HoverContext): void {
+  const { entries } = mapState();
+  const items = targetItems(entries, target);
+  const one = isLabels(target) ? undefined : items[0];
+  if (one?.item.pictures[0]) {
+    const preview = el('div', 'preview');
+    card.append(preview);
+    buildPreview({}, { path: one.item.pictures[0] })
+      .then((node) => (node ? preview.replaceChildren(node) : preview.remove()))
+      .catch(() => preview.remove());
+  }
+  const infoEl = el('div', 'info');
+  const fname = el('div', 'fname');
+  fname.innerHTML = iconSvg(isLabels(target) ? 'tag' : one?.item.type === 'area' ? 'area' : one?.item.type === 'route' ? 'route' : 'pin');
+  fname.append(targetName(entries, target));
+  infoEl.append(fname);
+  if (one) {
+    const type = { place: 'Place', area: 'Area', route: 'Route' }[one.item.type];
+    infoEl.append(el('div', 'folder', [type, routeText(one.item), whenText(one.item)].filter(Boolean).join(' · ')));
+    if (one.item.labels.length) infoEl.append(el('div', undefined, one.item.labels.join(', ')));
+  } else if (isLabels(target) && items.length) {
+    infoEl.append(el('div', 'folder', `${items.length} thing${items.length === 1 ? '' : 's'} on the map with ${target.labels.length > 1 ? (target.mode === 'all' ? 'all these labels' : 'any of these labels') : 'this label'}`));
+    infoEl.append(el('div', undefined, [...items].sort(byTime).slice(0, 8).map((e) => e.item.name).join(', ') + (items.length > 8 ? ` and ${items.length - 8} more` : '')));
+  }
+  if (ctx.status.state === 'broken') {
+    const b = el('div', undefined, ctx.status.reason);
+    b.style.color = 'var(--danger)';
+    infoEl.append(b);
+  }
+  const actions = el('div', 'actions');
+  const button = (label: string, cls: string, fn: () => void) => {
+    const b = el('button', cls, label);
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', fn);
+    actions.append(b);
+  };
+  button('Show on map', 'primary', () => ctx.follow(info));
+  if (one && ctx.editItem) button(`Edit ${one.item.type}`, 'outline', () => ctx.editItem!(one.id));
+  if (!view.state.readOnly) {
+    button('Rename', 'outline', () => renameLink(view, info));
+    button('Edit target', 'outline', () => revealLink(view, info));
+    button('Remove link', 'danger-text', () => removeLink(view, info));
+  }
+  infoEl.append(actions);
+  card.append(infoEl);
+}
+
 function fillCard(card: HTMLElement, info: LinkInfo, view: EditorView, ctx: HoverContext): void {
+  const map = mapTarget(info.ref, ctx.notePath);
+  if (map) return fillMapCard(card, map, info, view, ctx);
   const src = sourceOf(info, ctx.notePath);
   const preview = el('div', 'preview');
   const kind = fileKind(src.path);

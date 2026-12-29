@@ -8,6 +8,8 @@ import { isCanvas } from '../core/canvas';
 import { extractLinks } from '../core/mdlinks';
 import { renderMarkdown, escapeHtml } from '../core/render';
 import { splitNoteId } from '../core/noteid';
+import { mapTarget, type MapEntry } from '../core/mapitem';
+import { mapHref } from './export';
 import * as git from './git';
 
 /** How much the whole export may come to, and how many notes it may carry. */
@@ -40,6 +42,8 @@ export interface ExportPlan {
   /** Everything the folder will hold, in bytes. */
   bytes: number;
   tooBig: boolean;
+  /** What is on the map: links to those go to Google Maps. */
+  maps: MapEntry[];
 }
 
 const key = (path: string, rev?: string) => (rev ? `${path}@${rev}` : path);
@@ -56,6 +60,7 @@ export interface PlanContext {
   /** The note as it is on screen, which may differ from the file. */
   markdown: string;
   scope: 'linked' | 'workspace';
+  maps: MapEntry[];
 }
 
 const readWorkspaceFile = async (root: string, path: string, rev?: string): Promise<Uint8Array> =>
@@ -84,6 +89,7 @@ export async function planExport(ctx: PlanContext): Promise<ExportPlan> {
     for (const link of extractLinks(body)) {
       const ref = parseDestination(link.dest);
       if (!ref || ref.pathKind === 'web' || !ref.path) continue;
+      if (mapTarget(ref, next.path)) continue;
       const outside = ref.pathKind === 'external';
       const path = outside ? ref.path : resolvePath(ref, next.path);
       // Another note is read as it is now, and brings its own links with it.
@@ -122,7 +128,7 @@ export async function planExport(ctx: PlanContext): Promise<ExportPlan> {
     // The plain copies are a second copy of the same files.
     bytes *= 2;
   }
-  return { main: ctx.notePath, notes, files: [...files.values()], scope: ctx.scope, bytes, tooBig: bytes > LIMITS.bytes };
+  return { main: ctx.notePath, notes, files: [...files.values()], scope: ctx.scope, bytes, tooBig: bytes > LIMITS.bytes, maps: ctx.maps };
 }
 
 /** The note as the viewer shows it: links carry what they point at, pictures travel inside. */
@@ -138,11 +144,13 @@ function noteHtml(note: PlanNote, plan: ExportPlan, images: Map<string, string>,
       if (!ref) return null;
       if (ref.pathKind === 'web') return dest;
       if (!ref.path) return ref.loc.heading ? `#${ref.loc.heading}` : null;
-      return '#';
+      const map = mapTarget(ref, note.path);
+      return map ? mapHref(plan.maps, map) : '#';
     },
     linkAttrs: (dest) => {
       const ref = parseDestination(dest);
       if (!ref || ref.pathKind === 'web' || !ref.path) return '';
+      if (mapTarget(ref, note.path)) return 'target="_blank" rel="noopener"';
       const path = ref.pathKind === 'external' ? ref.path : resolvePath(ref, note.path);
       const isNote = !ref.rev && noteSet.has(path);
       const loc: Location = ref.loc;

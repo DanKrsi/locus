@@ -76,6 +76,22 @@ person can rearrange it afterwards.
    flowcharts as `notes/<topic>.canvas`; `read_file` on a .canvas gives an outline of its
    boxes, loops and arrows.
 
+## Maps and trips
+
+`write_map_items` puts places, areas and routes on the workspace's map (one map per workspace).
+Clicking a link to one in a note flies the map there; its card shows notes, pictures and files.
+
+1. Add everything in one call where you can, places before the routes that join them. Let positions
+   be looked up (`find` when the name alone is ambiguous) and check each "found as"; never write
+   coordinates from memory.
+2. Label by what the reader will want to see together: the day ("Day 2"), the city, "food",
+   "booked". An item can have several. A label link shows everything carrying it.
+3. Put `date` and `time` on anything scheduled: lists and the phone page sort by them.
+4. Write the itinerary as a note, one heading per day: open the day with its label link, then link
+   each place where it is mentioned. Facts (opening hours, prices, bookings) still need a source,
+   cited with `make_reference`, in the note or in the item's `notes`.
+5. Tell the person they can right-click the note's tab and choose "Export for your phone…".
+
 ## Research: answering a question from sources
 
 Here the workspace is a library and the notes are the product. Downloading a file with curl,

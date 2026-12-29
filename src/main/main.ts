@@ -15,6 +15,11 @@ import { claudeStatus, connectClaude, refreshClaude, removeClaude, restartClaude
 import { mapLines } from '../core/remap';
 import { updateLinks } from '../core/upkeep';
 import { addNoteId, newNoteId, readNoteId } from '../core/noteid';
+import { isMapItem, itemLinks, mapTarget, rewriteItem } from '../core/mapitem';
+import * as maps from './maps';
+import * as geo from '../core/mapservices';
+import { phonePage } from '../core/phone';
+import { splitNoteId } from '../core/noteid';
 import { fileKind } from '../core/link';
 import type { Citation, GitHubAccount } from '../shared/api';
 import * as share from './share';
@@ -226,18 +231,42 @@ async function citationsIn(note: string): Promise<Citation[]> {
   const md = await fs.readFile(full, 'utf8');
   const cites: Citation[] = [];
   // In a flowchart, a citation's line is the line of the box that holds it.
-  const links = isCanvas(note) ? canvasLinks(md).map((l) => ({ ...l, line: l.nodeLine })) : extractLinks(md);
+  const links = isCanvas(note)
+    ? canvasLinks(md).map((l) => ({ ...l, line: l.nodeLine }))
+    : isMapItem(note)
+      ? itemLinks(md).map((l) => ({ ...l, line: l.noteLine }))
+      : extractLinks(md);
+  const lines = md.split(/\r?\n/);
   for (const link of links) {
     const ref = parseDestination(link.dest);
     if (!ref || ref.pathKind === 'web' || ref.pathKind === 'external' || !ref.path) continue;
-    cites.push({ note, line: link.line, label: link.label, path: resolvePath(ref, note), dest: link.dest, quote: link.title });
+    const cite: Citation = { note, line: link.line, label: link.label, path: resolvePath(ref, note), dest: link.dest, quote: link.title };
+    // The map's cards show the words around each citation.
+    if (mapTarget(ref, note)) Object.assign(cite, around(note, lines, link.line));
+    cites.push(cite);
   }
   citationCache.set(key, { mtime: st.mtimeMs, cites });
   return cites;
 }
 
+/** The heading a line is under and the words on it, as plain text. */
+function around(note: string, lines: string[], line: number): { heading?: string; text?: string } {
+  if (!/\.md$/i.test(note)) return {};
+  const words = (s: string) =>
+    s
+      .replace(/!?\[((?:\\.|[^\]\\])*)\]\((?:<[^>]*>|[^)\s]*)(?:\s+"[^"]*")?\)/g, '$1')
+      .replace(/^\s*(?:[-*+>]|\d+[.)]|#{1,6})\s+(?:\[[ xX]\]\s+)?/, '')
+      .replace(/[*_`~|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 90);
+  let h = line - 1;
+  while (h >= 0 && !/^#{1,6}\s/.test(lines[h])) h--;
+  return { heading: h >= 0 && h !== line - 1 ? words(lines[h]) : undefined, text: words(lines[line - 1] ?? '') };
+}
+
 async function workspaceNotes(): Promise<string[]> {
-  return (await git.listWorking(ws().root)).filter((p) => /\.(md|canvas)$/i.test(p) && !p.startsWith('/.locus/'));
+  return (await git.listWorking(ws().root)).filter((p) => /\.(md|canvas|mapitem)$/i.test(p) && !p.startsWith('/.locus/'));
 }
 
 // ---------- GitHub account ----------
@@ -315,6 +344,15 @@ async function documentsFolder(name: string): Promise<string> {
   for (let i = 2; await exists(dest); i++) dest = join(app.getPath('documents'), 'Locus', `${name} (${i})`);
   return dest;
 }
+
+const mapFiles: maps.MapFiles = {
+  root: () => ws().root,
+  abs,
+  list: () => git.listWorking(ws().root),
+  ours: oursWith,
+  moved: ours,
+  version: (paths, what) => git.autoVersion(ws().root, paths, ws().managed, `${git.AUTO_PREFIX} (${what})`),
+};
 
 const noteIdCache = new Map<string, { mtime: number; id?: string }>();
 
@@ -518,6 +556,8 @@ const api: Api = {
       const text = await fs.readFile(file, 'utf8');
       const r = isCanvas(newNote)
         ? (rewriteCanvas(text, (md) => rewriteLinks(md, oldNote, newNote, change)) ?? { text, count: 0 })
+        : isMapItem(newNote)
+          ? (rewriteItem(text, (md) => rewriteLinks(md, oldNote, newNote, change), (p) => movedPath(p, change)) ?? { text, count: 0 })
         : rewriteLinks(text, oldNote, newNote, change);
       if (!r.count) continue;
       ours(newNote);
@@ -640,9 +680,33 @@ const api: Api = {
       }),
     );
   },
+  async mapItems() {
+    return maps.mapItems(mapFiles);
+  },
+  async createMapItem(item) {
+    return maps.createMapItem(mapFiles, item);
+  },
+  async updateMapItem(path, patch, baseNotes) {
+    return maps.updateMapItem(mapFiles, path, patch, baseNotes);
+  },
+  async renameMapItem(path, name, oldName) {
+    return maps.renameMapItem(mapFiles, path, name, oldName);
+  },
+  async renameMapLabel(from, to) {
+    return maps.renameMapLabel(mapFiles, from, to);
+  },
+  async mapSearch(q, near) {
+    return geo.searchPlaces(geo.mapServices((await loadSettings()).mapServices), app.getVersion(), q, near);
+  },
+  async mapBorder(id) {
+    return geo.placeBorder(geo.mapServices((await loadSettings()).mapServices), app.getVersion(), id);
+  },
+  async mapRoad(mode, from, to) {
+    return geo.findRoad(geo.mapServices((await loadSettings()).mapServices), app.getVersion(), mode, from, to);
+  },
   async exportNotePage(notePath, markdown, kind, file, embeds) {
     const w = ws();
-    const page = await noteToPage(markdown, { root: w.root, notePath }, w.name, embeds);
+    const page = await noteToPage(markdown, { root: w.root, notePath, maps: (await maps.mapItems(mapFiles)).entries }, w.name, embeds);
     if (!file) {
       const r = await dialog.showSaveDialog(win!, {
         title: kind === 'pdf' ? 'Export as PDF' : 'Export as a web page',
@@ -656,9 +720,27 @@ const api: Api = {
     else await printToPdf(page.html, file);
     return file;
   },
+  async exportPhone(notePath, markdown, pictures, embeds, file) {
+    const w = ws();
+    const { entries } = await maps.mapItems(mapFiles);
+    const title = notePath ? basename(notePath).replace(/\.md$/i, '') : w.name;
+    const when = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+    const html = phonePage({ title, note: notePath ? { path: notePath, markdown: splitNoteId(markdown).body } : undefined, entries, pictures, embeds, from: `${w.name} · exported ${when}` });
+    if (!file) {
+      const r = await dialog.showSaveDialog(win!, {
+        title: 'Export for your phone',
+        defaultPath: join(app.getPath('documents'), `${title} (phone).html`),
+        filters: [{ name: 'Web page', extensions: ['html'] }],
+      });
+      if (r.canceled || !r.filePath) return null;
+      file = r.filePath;
+    }
+    await fs.writeFile(file, html, 'utf8');
+    return file;
+  },
   async planExport(notePath, markdown, scope) {
     const w = ws();
-    const plan = await planExport({ root: w.root, notePath, markdown, scope });
+    const plan = await planExport({ root: w.root, notePath, markdown, scope, maps: [] });
     return {
       notes: plan.notes.length,
       files: plan.files.filter((f) => !f.missing).length,
@@ -684,7 +766,7 @@ const api: Api = {
       dest = join(r.filePaths[0], name);
       for (let i = 2; await exists(dest); i++) dest = join(r.filePaths[0], `${name} (${i})`);
     }
-    const ctx = { root: w.root, notePath, markdown, scope };
+    const ctx = { root: w.root, notePath, markdown, scope, maps: (await maps.mapItems(mapFiles)).entries };
     const plan = await planExport(ctx);
     if (plan.tooBig) throw new Error(`That would come to ${Math.round(plan.bytes / 1e6)} MB; the limit is ${Math.round(LIMITS.bytes / 1e6)} MB.`);
     return writeExport(ctx, plan, dest, await viewerBundle(), w.name, embeds);
@@ -939,6 +1021,8 @@ ipcMain.handle('pending-open', () => {
   pendingOpen = null;
   return req;
 });
+
+geo.fetchWith((url, init) => net.fetch(url, init));
 
 app.whenReady().then(() => {
   if (removingClaude) return;

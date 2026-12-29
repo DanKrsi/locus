@@ -49,6 +49,10 @@ import type { CiteMode } from './viewers/CiteButton';
 import { stepZoom } from './zoom';
 import { ClaudeDialog, claudeNeedsSetup } from './ClaudeDialog';
 import { isCanvas } from '../core/canvas';
+import { isLabels, isMapItem, itemPoints, labelsName, mapReference, mapTarget, targetItems, targetName, type MapTarget } from '../core/mapitem';
+import { MAP_TAB, bridge, editItem, loadMap, mapState, mapUnsaved, resetMap, setMap, showTarget, useMapValue, type MapBridge } from './maps/store';
+import { LabelDialog } from './maps/parts';
+import { phonePictures } from '../core/phone';
 
 interface Session {
   notes: string[];
@@ -207,9 +211,22 @@ export function App() {
   };
 
   // Closing during a save would cut it short (and leave git's lock behind): wait for it, then close.
+  // The last words typed are saved first too; a note that can't be saved says why, once.
+  const closeAnyway = useRef(false);
   useEffect(() => {
     const onClose = (e: BeforeUnloadEvent) => {
-      if (!busyRef.current) return;
+      if (!busyRef.current) {
+        if (closeAnyway.current || !notes.current?.unsaved()) return;
+        e.preventDefault();
+        e.returnValue = false;
+        void notes.current.saveAll().catch(() => false).then((ok) => {
+          closeAnyway.current = true;
+          if (ok) return window.close();
+          showToast(`${mapUnsaved() ? "Something on the map couldn't be saved: its file may be open in another program." : WAITING_NOTE} Close again to leave without it.`);
+          setTimeout(() => (closeAnyway.current = false), 15_000);
+        });
+        return;
+      }
       closeAfter.current = true;
       setBusy((b) => b && { ...b, closing: true });
       e.preventDefault();
@@ -443,13 +460,14 @@ export function App() {
       /* ignore */
     }
     // Drop tabs that can no longer open, e.g. a different repository now sits in this folder.
-    const openable = await Promise.all(s.docs.map((d) => (d.external ? true : api.exists(d.path, d.rev).catch(() => false))));
+    const openable = await Promise.all(s.docs.map((d) => (d.external || d.path === MAP_TAB ? true : api.exists(d.path, d.rev).catch(() => false))));
     const restored = s.docs.filter((_, i) => openable[i]);
     const noteOk = await Promise.all(s.notes.map((n) => api.exists(n).catch(() => false)));
-    s.notes = s.notes.filter((_, i) => noteOk[i]);
+    s.notes = s.notes.filter((n, i) => n === MAP_TAB || noteOk[i]);
     if (s.activeNote && !s.notes.includes(s.activeNote)) s.activeNote = s.notes[0] ?? null;
     const activeDoc = restored.indexOf(s.docs[s.activeDoc]);
-    const tabs: DocTab[] = restored.map((d) => ({ id: newId(), ...d, kind: fileKind(d.path) }));
+    const tabs: DocTab[] = restored.map((d) => ({ id: newId(), ...d, kind: d.path === MAP_TAB ? 'map' : fileKind(d.path) }));
+    void resetMap();
     forgetStatuses();
     invalidateLatest();
     setBrowserRev(undefined);
@@ -508,6 +526,7 @@ export function App() {
       setDiskKey((k) => k + 1);
       await notes.current?.reloadFromDisk();
       notes.current?.refresh();
+      await loadMap();
       await loadCitations();
       await checkMovedLinksRef.current();
     } catch {
@@ -550,6 +569,8 @@ export function App() {
 
   /** Opens a document at a place; with `draw`, ready to draw a new box or pick other cells there. */
   const openDoc = (path: string, external: boolean, rev?: string, loc?: Location, draw = false) => {
+    // A map item shows on the map; only a past version of its file opens as a file.
+    if (!external && !rev && isMapItem(path)) return void showOnMap({ path }, true);
     const tabs = live.current.docTabs;
     const existing = tabs.find((t) => t.path === path && t.external === external && sameRev(t.rev, rev));
     const reveal = loc ? { ...revealOf(loc), draw } : undefined;
@@ -563,6 +584,76 @@ export function App() {
     setActiveDoc(tab.id);
   };
 
+  /** Brings the one map tab to the front (it goes where it was told once it shows). */
+  const openMap = () => {
+    const open = live.current.docTabs.find((t) => t.path === MAP_TAB);
+    if (open) return setActiveDoc(open.id);
+    const tab: DocTab = { id: newId(), path: MAP_TAB, external: false, kind: 'map' };
+    setDocTabs((ts) => (ts.some((t) => t.path === MAP_TAB) ? ts : [...ts, tab]));
+    setActiveDoc(tab.id);
+  };
+
+  /** Moves the map to what a link points at. False when there is nothing to show. */
+  const showOnMap = async (t: MapTarget, card = false): Promise<boolean> => {
+    if (!mapState().entries.length || !targetItems(mapState().entries, t).length) await loadMap();
+    const found = targetItems(mapState().entries, t);
+    openMap();
+    if (found.length || isLabels(t)) showTarget(t, card ? found[0]?.id : undefined);
+    if (found.length) {
+      const nowhere = found.filter((e) => !itemPoints(mapState().entries, e.item).length);
+      if (nowhere.length === found.length) showToast(`${found.length === 1 ? `${found[0].item.name} isn't` : "These aren't"} on the map yet: press Edit on the left and give ${found.length === 1 ? 'it' : 'them'} a position`);
+      return true;
+    }
+    if (isLabels(t)) showToast(`Nothing on the map carries ${labelsName(t)} yet`);
+    return false;
+  };
+
+  /** Puts a link to something on the map into the note last worked in, and shows it. */
+  const citeMap = async (t: MapTarget) => {
+    // An item with no identity of its own yet (its file was made by hand) gets one, to be found by.
+    if (!isLabels(t) && !t.id) {
+      const id = await api.ensureNoteId(t.path).catch(() => null);
+      if (id) t = { path: t.path, id };
+    }
+    const label = targetName(mapState().entries, t);
+    const path = notes.current?.lastNote() ?? null;
+    let view: EditorView | null = null;
+    if (path && isCanvas(path)) {
+      await notes.current?.open(path);
+      notes.current?.activeFlow()?.insertCitation((l) => formatReference(l, mapReference(t)), label);
+    } else {
+      view = (path ? await notes.current?.open(path) : await notes.current?.newNote()) ?? null;
+      if (!view) return;
+      insertReference(view, (l) => formatReference(l, mapReference(t)), label);
+    }
+    void showOnMap(t);
+  };
+
+  Object.assign(bridge, {
+    before: async () => (await notes.current?.saveAll()) !== false,
+    after: async () => {
+      forgetStatuses();
+      await notes.current?.reloadFromDisk();
+      notes.current?.refresh();
+      await loadCitations();
+    },
+    openEditor: () => notes.current?.openMapEditor(),
+    openMap,
+    cite: (t) => void citeMap(t),
+    openCitation: (c) => openCitation(c),
+    openFile: (path) => void (fileKind(path) === 'markdown' || isCanvas(path) ? notes.current?.open(path) : openDoc(path, false)),
+    pickFile: async (accept) => (await changeDocument({ path: '/', loc: {} }, accept))?.path ?? null,
+    toast: showToast,
+  } satisfies MapBridge);
+
+  // The map lists where its items are cited, and links to it are checked against its items.
+  useEffect(() => setMap({ citations }), [citations]);
+  const mapNames = useMapValue((m) => JSON.stringify(m.entries.map((e) => [e.id, e.path, e.item.labels])));
+  useEffect(() => {
+    forgetStatuses();
+    notes.current?.refresh();
+  }, [mapNames]);
+
   // Keep the viewer within its tab limit by closing the tabs viewed longest ago.
   const docViewed = useRef(new Map<string, number>());
   useEffect(() => {
@@ -572,7 +663,7 @@ export function App() {
   useEffect(() => {
     if (!viewerLimit || docTabs.length <= viewerLimit) return;
     const seen = (id: string) => docViewed.current.get(id) ?? 0;
-    const oldest = docTabs.filter((t) => t.id !== activeDoc).sort((a, b) => seen(a.id) - seen(b.id));
+    const oldest = docTabs.filter((t) => t.id !== activeDoc && t.path !== MAP_TAB).sort((a, b) => seen(a.id) - seen(b.id));
     for (const t of oldest.slice(0, docTabs.length - viewerLimit)) closeDoc(t.id);
   }, [docTabs, activeDoc, viewerLimit]);
 
@@ -613,6 +704,12 @@ export function App() {
     if (ref.pathKind === 'external') {
       const ok = await api.readExternal(ref.path).then(() => true, () => false);
       return ok ? { state: 'ok', badge: 'external' } : { state: 'broken', reason: `External file not found: ${ref.path}` };
+    }
+    const map = mapTarget(ref, notePath);
+    if (map) {
+      if (!mapState().loaded) await loadMap();
+      if (targetItems(mapState().entries, map).length) return { state: 'ok' };
+      return { state: 'broken', reason: isLabels(map) ? `Nothing on the map carries ${labelsName(map)} yet` : 'This was removed from the map' };
     }
     const path = resolvePath(ref, notePath);
     if (ref.rev) {
@@ -718,6 +815,17 @@ export function App() {
       if (touring) {
         if (ref.loc.heading) openDoc(notePath, false, undefined, ref.loc);
       } else if (ref.loc.heading) notes.current?.revealHeading(notePath, ref.loc.heading);
+      return;
+    }
+    // Anything on the map moves the one map tab; the note stays where it is.
+    const map = mapTarget(ref, notePath);
+    if (map) {
+      if (!(await showOnMap(map)) && !isLabels(map))
+        say({
+          text: `${info.label || basename(map.path)} is no longer on the map.`,
+          danger: true,
+          help: 'Its file was deleted from the maps folder. Restore it from the Recycle Bin and the link works again, or remove the link.',
+        });
       return;
     }
     const external = ref.pathKind === 'external';
@@ -882,6 +990,7 @@ export function App() {
         },
         update: (i) => void updateOneLink(i, notePath()),
         redraw: (i) => void updateOneLink(i, notePath(), true),
+        editItem: (id) => editItem(id),
         edit: (i, view) => setEditing({ info: i, notePath: notePath(), view, initial: { path: resolvePath(i.ref, notePath()), rev: i.ref.rev, loc: i.ref.loc, quote: i.title } }),
       }),
   });
@@ -1086,6 +1195,8 @@ export function App() {
       // A picture shows the file as it is on purpose; an embedded view is a reference like any other.
       if ((l.image && !isEmbed(ref, true)) || ref.rev || !ref.path || (ref.pathKind !== 'root' && ref.pathKind !== 'relative')) continue;
       const path = resolvePath(ref, notePath);
+      // Map links are found by their item's identity or their labels: there is no version to record.
+      if (path === MAP_TAB || isMapItem(path)) continue;
       // A link to a heading of the note it is written in resolves and loses nothing: leave it be.
       if (path === notePath) continue;
       const isNote = fileKind(path) === 'markdown' || isCanvas(path);
@@ -1302,11 +1413,18 @@ export function App() {
    * an embedded view instead: a picture of the page, slide or box, or a table of the cells.
    */
   const cite = async (tab?: DocTab, embed = false) => {
+    if ((tab ?? live.current.docTabs.find((t) => t.id === live.current.activeDoc))?.path === MAP_TAB) {
+      const t = mapState().target;
+      return t ? citeMap(t) : showToast('Click a pin on the map first, then Cite in note');
+    }
     const parts = await citeParts(tab, embed);
     if (typeof parts === 'string') return showToast(parts);
     // A flowchart takes the citation into a box; otherwise it goes into the active note.
     const flow = notes.current?.activeFlow() ?? null;
     let view = flow ? null : (notes.current?.activeView() ?? null);
+    // From the list of map items there is nothing to cite into: the note last in front takes it.
+    const last = notes.current?.lastNote();
+    if (!flow && !view && last && !isCanvas(last)) view = (await notes.current?.open(last)) ?? null;
     if (!flow && !view) view = (await notes.current?.newNote()) ?? null;
     if (!flow && !view) return;
     const { build, label } = parts;
@@ -1475,7 +1593,56 @@ export function App() {
     return out;
   };
 
-  const exportNote = async (notePath: string, text: string, kind: 'html' | 'pdf' | 'folder') => {
+  /** Pictures small enough for a phone, the right way up, as data addresses by path. */
+  const smallPictures = async (paths: string[]): Promise<{ pictures: Record<string, string>; failed: string[] }> => {
+    const pictures: Record<string, string> = {};
+    const failed: string[] = [];
+    for (const path of paths) {
+      try {
+        const bytes = await loadBytes({ path });
+        const blob = new Blob([bytes as BlobPart], { type: mimeFor(path.split('.').pop()!.toLowerCase()) });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.src = url;
+        await img.decode().finally(() => URL.revokeObjectURL(url));
+        const w = img.naturalWidth || 800;
+        const h = img.naturalHeight || 600;
+        const by = Math.min(1, 1200 / Math.max(w, h));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * by));
+        c.height = Math.max(1, Math.round(h * by));
+        const g = c.getContext('2d')!;
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        pictures[path] = c.toDataURL('image/jpeg', 0.8);
+      } catch {
+        failed.push(basename(path));
+      }
+    }
+    return { pictures, failed };
+  };
+
+  const exportPhone = async (notePath: string, text: string) => {
+    showToast('Making the page for your phone…');
+    try {
+      await loadMap();
+      const note = notePath === MAP_TAB ? undefined : { path: notePath, markdown: text };
+      const { pictures, failed } = await smallPictures(phonePictures(mapState().entries, note).filter((x) => /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(x)));
+      const file = await api.exportPhone(note ? notePath : null, text, pictures, note ? await embedsFor(notePath, text) : {});
+      if (!file) return;
+      setNotice({
+        text: `Exported ${basename(file)}.${failed.length ? ` Left out, because they couldn't be opened: ${failed.join(', ')}.` : ''}`,
+        help: 'Send the file to your phone (email it to yourself, or put it in OneDrive) and open it in the browser. The words and pictures work without a connection; the Google Maps buttons need one.',
+        actions: [{ label: 'Show in folder', run: () => void api.showInFolder(file) }],
+      });
+    } catch (e) {
+      showToast(String((e as Error).message).replace(/^Error invoking remote method 'api': (Error: )?/, ''));
+    }
+  };
+
+  const exportNote = async (notePath: string, text: string, kind: 'html' | 'pdf' | 'folder' | 'phone') => {
+    if (kind === 'phone') return exportPhone(notePath, text);
     if (kind === 'folder') return setExporting({ notePath, markdown: text });
     showToast(kind === 'pdf' ? 'Making the PDF…' : 'Making the web page…');
     try {
@@ -1694,7 +1861,8 @@ export function App() {
   const noteSelection = (): { path: string; lines: { start: number; end: number }; text: string; link: string; label: string } | null => {
     const view = notes.current?.activeView();
     const path = notes.current?.activePath();
-    if (!view || !path) return null;
+    // A map item's notes are one field of its file, so their lines are not the file's lines.
+    if (!view || !path || isMapItem(path)) return null;
     const sel = view.state.selection.main;
     if (sel.empty) return null;
     const text = view.state.sliceDoc(sel.from, sel.to);
@@ -1713,6 +1881,12 @@ export function App() {
   const docPlace = (): { tab: DocTab; kind: 'selected' | 'view'; link: string; label: string; quote?: string } | null => {
     const tab = live.current.docTabs.find((t) => t.id === live.current.activeDoc);
     if (!tab) return null;
+    if (tab.path === MAP_TAB) {
+      const t = mapState().target;
+      if (!t) return null;
+      const name = targetName(mapState().entries, t);
+      return { tab, kind: 'view', link: formatReference(name, mapReference(t)), label: name };
+    }
     const target = handles.current.get(tab.id)?.citeTarget();
     if (!target) return null;
     const ref: Reference = tab.external
@@ -1786,6 +1960,8 @@ export function App() {
         return `${ref.path} is outside the workspace. Locus opens only workspace files for Claude; the user can open that one with Open.`;
       const notePath = notes.current?.activePath() ?? '/';
       const path = ref.path ? (ref.pathKind === 'external' ? ref.path : resolvePath(ref, notePath)) : notePath;
+      const map = mapTarget(ref, notePath);
+      if (map) return (await showOnMap(map)) ? `Showing ${dest} on the map, on the right.` : isLabels(map) ? `Nothing on the map carries ${labelsName(map)}.` : `Nothing on the map is at ${map.path}.`;
       if (ref.path && ref.pathKind !== 'external' && !ref.rev && !(await api.exists(path).catch(() => false)) && !ref.at)
         return `Nothing is at ${path} in this workspace.`;
       // A note at some lines opens in the notes pane with those lines flashed.
@@ -1821,6 +1997,7 @@ export function App() {
   /** Why Claude can't change this note in the editor, or null when it can. */
   const notEditable = (path: string | null): string | null => {
     if (!path) return 'No note is open in Locus. Pass the path of the note.';
+    if (isMapItem(path)) return `${path} is something on the map; use the Locus write_map_items tool to change it.`;
     if (isCanvas(path)) return `${path} is a flowchart; edit_note and insert_text change notes only. Use the Locus write_flowchart tool for flowcharts.`;
     if (fileKind(path) !== 'markdown') return `${path} is not a note (a .md file).`;
     return null;
@@ -2223,6 +2400,7 @@ export function App() {
       )}
 
       {confirm && <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />}
+      <LabelDialog />
       {showShortcuts && <Shortcuts onClose={() => setShowShortcuts(false)} />}
       {exporting && (
         <ExportDialog
@@ -2347,7 +2525,7 @@ export function App() {
               tabLimit={settings.editorTabLimit ?? 0}
               callbacks={editorCallbacks}
               onSessionChange={(paths, active) => {
-                openNotes.current = paths;
+                openNotes.current = paths.filter((x) => x !== MAP_TAB);
                 persistSession({ notes: paths, activeNote: active });
               }}
               onActiveChange={(p) => {
@@ -2361,6 +2539,7 @@ export function App() {
               touring={!!tour}
               onLinkSection={openSectionLink}
               onOpen={() => openBrowser(undefined, 'notes')}
+              onOpenMap={openMap}
               zoom={settings.noteZoom ?? 1}
               onZoom={(z) => setZoom('noteZoom', z)}
               onSaved={() => {

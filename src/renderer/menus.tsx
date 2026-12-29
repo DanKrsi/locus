@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { basename, dirname } from '../core/link';
+import { Icon, type IconName } from './icons';
 
-export type MenuItem = { label: string; run(): void; danger?: boolean; disabled?: boolean } | 'sep';
+export type MenuItem = { label: string; run(): void; danger?: boolean; disabled?: boolean; icon?: IconName; hint?: string } | 'sep';
 
 export interface MenuState {
   x: number;
@@ -46,7 +47,9 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose(): voi
               item.run();
             }}
           >
+            {item.icon && <Icon name={item.icon} size={14} />}
             {item.label}
+            {item.hint && <span className="sub">{item.hint}</span>}
           </button>
         ),
       )}

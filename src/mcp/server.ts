@@ -7,6 +7,8 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { fileKind, isLegacyOffice } from '../core/link';
 import { isCanvas } from '../core/canvas';
+import { isMapItem, parseItem, TRAVEL_MODES, MAP_ICONS } from '../core/mapitem';
+import { describeItem, readMapItems, writeMapItems } from './mapitems';
 import skillDoc from '../../plugin/skills/locus/SKILL.md';
 import { renderForClaude, readWorkbook } from './reader';
 import { readDeck } from '../core/slides';
@@ -103,6 +105,10 @@ server.registerTool(
     const path = wsPath(ws, a.path);
     const data = await readBytes(ws, path, a.version);
     if (isCanvas(path)) return describeCanvas(path, new TextDecoder().decode(data));
+    if (isMapItem(path)) {
+      const item = parseItem(new TextDecoder().decode(data));
+      return describeItem(await readMapItems(ws), { path, id: item.locusId ?? '', item });
+    }
     return renderForClaude(path, data, { startLine: a.start_line, endLine: a.end_line, pages: a.pages, paragraphs: a.paragraphs, slides: a.slides, sheet: a.sheet });
   }),
 );
@@ -127,7 +133,7 @@ server.registerTool(
       if (hits.length >= limit) break;
       const kind = fileKind(path);
       try {
-        if (kind === 'code' || kind === 'markdown') {
+        if (kind === 'code' || kind === 'markdown' || kind === 'map') {
           const st = await fs.stat(join(ws.root, path));
           if (st.size > 2_000_000) continue;
           const lines = new TextDecoder().decode(await readBytes(ws, path)).split(/\r?\n/);
@@ -315,6 +321,46 @@ server.registerTool(
     const loops = a.loops?.length ?? 0;
     return `Saved ${r.path}: ${a.boxes.length} boxes, ${loops} loop${loops === 1 ? '' : 's'}, ${a.arrows.length} arrows. Open it in Locus with Open note.\n\n${formatChecks(checks)}`;
   }),
+);
+
+server.registerTool(
+  'write_map_items',
+  {
+    title: 'Put places on the map',
+    description: `Creates places, areas and routes on the workspace's map, or changes the ones that already have that name (only the fields you give). Returns the link to each for notes, and a link per label that shows everything carrying it. Use it for trips, sites, or anything with a location.
+- Positions: leave out lat and lon and it is looked up on OpenStreetMap from the name (find: other search words, "Fushimi Inari, Kyoto"). Check the "found as" answer. Never make up coordinates.
+- An area gets its region's real border when found, or give box.
+- A route joins places by name (in this call or already on the map), or points with lat and lon. travel has one entry per leg; drive and walk follow real roads with distance and time; for train (also buses) and flight give minutes if a source says so.
+- labels group items: a day, a city, "food", "booked". An item can have several.
+- notes are markdown and can hold links from make_reference (the booking PDF, the guide's page).`,
+    inputSchema: {
+      workspace: workspaceArg,
+      items: z
+        .array(
+          z.object({
+            name: z.string(),
+            type: z.enum(['place', 'area', 'route']).optional().describe('Default place'),
+            find: z.string().optional().describe('What to search OpenStreetMap for, when the name alone is not enough'),
+            lat: z.number().optional(),
+            lon: z.number().optional(),
+            box: z.array(z.number()).optional().describe('Area: [west, south, east, north]'),
+            icon: z.enum(MAP_ICONS).optional(),
+            color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe('#rrggbb'),
+            labels: z.array(z.string()).optional(),
+            date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('YYYY-MM-DD'),
+            time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe('HH:MM, 24-hour'),
+            notes: z.string().optional().describe('Markdown; replaces the notes it has'),
+            pictures: z.array(z.string()).optional().describe('Pictures in the workspace'),
+            files: z.array(z.string()).optional().describe('Attached files in the workspace, e.g. a booking PDF'),
+            stops: z.array(z.object({ item: z.string().optional().describe('Name of a place on the map'), name: z.string().optional(), lat: z.number().optional(), lon: z.number().optional() })).optional().describe('Route: the stops in order'),
+            travel: z.array(z.object({ mode: z.enum(TRAVEL_MODES as [string, ...string[]]), minutes: z.number().optional() })).optional().describe('Route: how each leg is travelled'),
+          }),
+        )
+        .min(1)
+        .max(40),
+    },
+  },
+  wrap(async (a) => writeMapItems(await openWorkspace(a.workspace), a.items as Parameters<typeof writeMapItems>[1])),
 );
 
 server.registerTool(

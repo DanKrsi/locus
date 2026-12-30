@@ -161,6 +161,13 @@ document or a spreadsheet shows what it cites in the note instead of linking to 
   carries a link to the file instead.
 - Any other file kind written with `!` is a plain picture (§2.6), or a broken one.
 
+### 2.8 Column widths of a table
+
+A table's widths are in its own alignment line, read as a ruler 100 characters long that stands for the
+width of the note: a column of 25 dashes takes a quarter of it, and spaces before the last bar are the part
+the table leaves free. Dashes and those spaces (beyond the usual one) must come to exactly 100, with at least 3
+dashes a column. Any other line, such as `| --- | --- |`, sets no widths. Other markdown apps show the table as usual.
+
 ## 5. Automatic versions
 
 - **Simple mode / app-managed workspaces**: an automatic version is a normal commit with the

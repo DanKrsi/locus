@@ -123,10 +123,12 @@ await step('the dialog says what goes in before writing anything', async () => {
   if (!/can't be found/.test(text)) throw new Error(`the broken link was not reported: ${text}`);
   await win.screenshot({ path: join(out, 'export-dialog.png') });
   // The other choice is worked out afresh.
-  const linked = text.match(/About \d+ [KMG]B/)?.[0];
+  const linked = text.match(/About [\d.]+ [KMG]B/)?.[0];
   await dlg.getByText('The whole workspace').click();
   await win.waitForTimeout(1500);
-  const whole = (await dlg.locator('.export-summary').innerText()).match(/About \d+ [KMG]B/)?.[0];
+  await dlg.locator('.export-summary li').first().waitFor({ timeout: 15000 });
+  const whole = (await dlg.locator('.export-summary').innerText()).match(/About [\d.]+ [KMG]B/)?.[0];
+  console.log(`     ${linked}, then ${whole}`);
   if (!linked || !whole) throw new Error(`sizes: ${linked} then ${whole}`);
   await dlg.getByRole('button', { name: 'Cancel' }).click();
   await dlg.waitFor({ state: 'detached' });

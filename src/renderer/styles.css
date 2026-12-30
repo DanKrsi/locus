@@ -716,6 +716,9 @@ svg.ico { width: 16px; height: 16px; flex: none; }
 .cite-pulse .word-host p.word-cited { animation: cite-pulse 0.8s ease-out; }
 .cm-md-table th, .cm-md-table td { overflow-wrap: normal; word-break: normal; min-width: 3em; }
 .cm-md-table th { white-space: nowrap; }
+.cm-md-table table.sized { table-layout: fixed; }
+.cm-md-table table.sized th, .cm-md-table table.sized td { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.cm-md-table.col-edge, .cm-md-table.col-edge * { cursor: col-resize !important; user-select: none; }
 .cm-md-table td, .cm-md-table th { cursor: text; }
 .cm-md-table .editing-cell { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--panel) !important; }
 .cm-md-table .editing-cell .cm-editor { outline: none; background: transparent; }

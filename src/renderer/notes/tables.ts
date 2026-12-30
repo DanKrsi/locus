@@ -8,6 +8,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { markdownLanguage } from '@codemirror/lang-markdown';
 import { parseDestination } from '../../core/link';
 import { extractLinks } from '../../core/mdlinks';
+import { MIN_WIDTH, columnWidths, delimiterCells, dragWidths, insertWidth, wholeWidths } from '../../core/tablewidths';
 import { iconSvg, pathIcon } from '../icons';
 import { inlineEditorExtensions, linkAt, refBadges, refreshEffect, revealKeymap, type LinkInfo, type NoteEditorOptions, type RefStatus } from './editor';
 import { blockBelow } from './format';
@@ -113,6 +114,8 @@ interface Table {
   /** Header row first, then the body rows (the alignment row is kept apart). */
   rows: Cell[][];
   sep: string[];
+  /** The columns' widths in percent of the note, once they have been set. */
+  widths: number[] | null;
   cols: number;
   /** What comes before the table on each line: "> " for a table inside a quote, spaces in a list. */
   prefix: string;
@@ -152,7 +155,8 @@ function readTable(state: EditorState, pos: number): Table | null {
   const header = split(lines[0]);
   const sep = lines[1] ? split(lines[1]).map((c) => c.text) : [];
   const rows = [header, ...lines.slice(2).map(split)];
-  return { from, to, rows, sep, cols: header.length, prefix: lines[0].text.match(LEAD)![0] };
+  const widths = lines[1] ? columnWidths(lines[1].text.slice(lines[1].text.match(LEAD)![0].length)) : null;
+  return { from, to, rows, sep, widths: widths?.length === header.length ? widths : null, cols: header.length, prefix: lines[0].text.match(LEAD)![0] };
 }
 
 function formatTable(rows: string[][], sep: string[], prefix = ''): string {
@@ -235,6 +239,8 @@ class TableWidget extends WidgetType {
     // A table inside a quote keeps the quote's bar.
     if (t.prefix.includes('>')) wrap.classList.add('in-quote');
     const align = alignments(t.sep);
+    showWidths(table, t.widths);
+    if (!view.state.readOnly) resizeColumns(view, wrap, table, opts);
     t.rows.forEach((cells, r) => {
       const tr = document.createElement('tr');
       for (let c = 0; c < t.cols; c++) {
@@ -316,6 +322,92 @@ function fillCell(td: HTMLElement, cell: Cell, view: EditorView, opts: NoteEdito
     td.append(span);
   }
   between(last, cell.text.length);
+}
+
+// ---------- Column widths ----------
+
+/** Lays the columns out at these widths (percent of the note), or, with none, to fit their text. */
+function showWidths(table: HTMLElement, widths: number[] | null) {
+  table.querySelector('colgroup')?.remove();
+  table.classList.toggle('sized', !!widths);
+  const total = widths?.reduce((a, b) => a + b, 0) ?? 0;
+  table.style.width = widths ? `${total}%` : '';
+  if (!widths) return;
+  const group = document.createElement('colgroup');
+  for (const w of widths) group.appendChild(document.createElement('col')).style.width = `${(w / total) * 100}%`;
+  table.prepend(group);
+}
+
+/** Dragging the line at a column's right edge sets its width; a double click there fits all columns to their text again. */
+function resizeColumns(view: EditorView, wrap: HTMLElement, table: HTMLElement, opts: NoteEditorOptions) {
+  const heads = () => [...table.querySelectorAll<HTMLElement>('th')];
+  const edgeAt = (e: MouseEvent): number => {
+    const box = table.getBoundingClientRect();
+    if (e.clientY < box.top || e.clientY > box.bottom) return -1;
+    return heads().findIndex((h) => Math.abs(h.getBoundingClientRect().right - e.clientX) <= 5);
+  };
+  let dragging = false;
+  wrap.addEventListener('mousemove', (e) => {
+    if (dragging) return;
+    const on = !e.buttons && edgeAt(e) >= 0;
+    wrap.classList.toggle('col-edge', on);
+    table.title = on ? 'Drag to set the column width · double-click to fit the text' : '';
+  });
+  wrap.addEventListener('mouseleave', () => !dragging && wrap.classList.remove('col-edge'));
+  wrap.addEventListener('dblclick', (e) => {
+    if (edgeAt(e) < 0 || view.state.readOnly) return;
+    e.preventDefault();
+    e.stopPropagation();
+    changeTable(view, wrap, opts, 'autoWidth');
+  }, true);
+  // Before the cells' own mousedown, which would start editing.
+  wrap.addEventListener('mousedown', (e) => {
+    const c = e.button === 0 && !view.state.readOnly ? edgeAt(e) : -1;
+    const set = c < 0 ? null : readTable(view.state, tableFrom(wrap));
+    if (!set || set.cols * MIN_WIDTH > 100) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const style = getComputedStyle(wrap);
+    const room = wrap.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    // Columns that fit their text are rounded up, so taking their widths over doesn't wrap a word.
+    let start = set.widths ?? heads().map((h) => Math.max(MIN_WIDTH, Math.ceil((h.getBoundingClientRect().width / room) * 100)));
+    const total = start.reduce((a, b) => a + b, 0);
+    if (total > 100) start = wholeWidths(start.map((w) => (w / total) * 100))!;
+    let now: number[] | null = null;
+    const pinned = editing.has(wrap) ? wrap.querySelector<HTMLElement>('.editing-cell') : null;
+    const move = (ev: MouseEvent) => {
+      if (!now && Math.abs(ev.clientX - e.clientX) < 3) return;
+      dragging = true;
+      wrap.classList.add('col-edge');
+      if (pinned) pinned.style.width = pinned.style.minWidth = pinned.style.maxWidth = '';
+      now = dragWidths(start, c, ((ev.clientX - e.clientX) / room) * 100);
+      showWidths(table, now);
+    };
+    const end = (keep: boolean) => {
+      window.removeEventListener('mousemove', move, true);
+      window.removeEventListener('mouseup', up, true);
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('blur', cancel);
+      dragging = false;
+      wrap.classList.remove('col-edge');
+      if (!now || !wrap.isConnected) return;
+      const widths = keep ? wholeWidths(now) : null;
+      showWidths(table, widths ?? set.widths);
+      if (widths && widths.join() !== set.widths?.join()) changeTable(view, wrap, opts, null, undefined, widths);
+    };
+    const up = () => end(true);
+    const cancel = () => end(false);
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cancel();
+    };
+    window.addEventListener('mousemove', move, true);
+    window.addEventListener('mouseup', up, true);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('blur', cancel);
+  }, true);
 }
 
 /** Where the table starts in the document (widgets are redrawn whenever that changes). */
@@ -409,7 +501,7 @@ function startEdit(view: EditorView, wrap: HTMLElement, row: number, col: number
   wrap.classList.add('editing');
   for (const b of wrap.querySelectorAll<HTMLButtonElement>('.cm-table-tools button')) {
     const op = b.dataset.op;
-    b.disabled = (row === 0 && (op === 'rowAbove' || op === 'deleteRow')) || (t.cols < 2 && op === 'deleteCol');
+    b.disabled = (row === 0 && (op === 'rowAbove' || op === 'deleteRow')) || (t.cols < 2 && op === 'deleteCol') || (!t.widths && op === 'autoWidth');
   }
   editor.focus();
   const len = editor.state.doc.length;
@@ -449,10 +541,10 @@ function finishEdit(view: EditorView, wrap: HTMLElement, opts: NoteEditorOptions
   dispatchThenFocus(view, { changes: { from: cell.from, to: cell.from + cell.text.length, insert: text }, userEvent: 'input.table' });
 }
 
-type TableOp = 'rowAbove' | 'rowBelow' | 'colLeft' | 'colRight' | 'alignLeft' | 'alignCenter' | 'alignRight' | 'deleteRow' | 'deleteCol' | 'deleteTable';
+type TableOp = 'rowAbove' | 'rowBelow' | 'colLeft' | 'colRight' | 'alignLeft' | 'alignCenter' | 'alignRight' | 'autoWidth' | 'deleteRow' | 'deleteCol' | 'deleteTable';
 
 /** Rewrites the table with a row or column added or removed, keeping any cell edit in progress. */
-function changeTable(view: EditorView, wrap: HTMLElement, opts: NoteEditorOptions, op: TableOp | null, next?: { row: number; col: number }) {
+function changeTable(view: EditorView, wrap: HTMLElement, opts: NoteEditorOptions, op: TableOp | null, next?: { row: number; col: number }, resized?: number[]) {
   const t = readTable(view.state, tableFrom(wrap));
   const e = editing.get(wrap);
   if (!t) return;
@@ -466,6 +558,7 @@ function changeTable(view: EditorView, wrap: HTMLElement, opts: NoteEditorOption
   }
   const rows = t.rows.map((cells) => Array.from({ length: t.cols }, (_, c) => cells[c]?.text ?? ''));
   const sep = Array.from({ length: t.cols }, (_, c) => t.sep[c] || '---');
+  let widths = resized ?? t.widths;
   let row = e?.row ?? 0;
   let col = e?.col ?? 0;
   if (e) rows[e.row][e.col] = cellText(e.editor);
@@ -482,10 +575,12 @@ function changeTable(view: EditorView, wrap: HTMLElement, opts: NoteEditorOption
     case 'colLeft':
       rows.forEach((r) => r.splice(col, 0, ''));
       sep.splice(col, 0, '---');
+      widths = widths && insertWidth(widths, col, col);
       break;
     case 'colRight':
       rows.forEach((r) => r.splice(col + 1, 0, ''));
       sep.splice(col + 1, 0, '---');
+      widths = widths && insertWidth(widths, col + 1, col);
       col += 1;
       break;
     case 'alignLeft':
@@ -497,6 +592,9 @@ function changeTable(view: EditorView, wrap: HTMLElement, opts: NoteEditorOption
       sep[col] = now === want ? '---' : want;
       break;
     }
+    case 'autoWidth':
+      widths = null;
+      break;
     case 'deleteRow':
       if (row > 0) rows.splice(row, 1);
       row = Math.min(row, rows.length - 1);
@@ -505,13 +603,25 @@ function changeTable(view: EditorView, wrap: HTMLElement, opts: NoteEditorOption
       if (rows[0].length > 1) {
         rows.forEach((r) => r.splice(col, 1));
         sep.splice(col, 1);
+        widths = widths && widths.filter((_, i) => i !== col);
       }
       col = Math.min(col, rows[0].length - 1);
       break;
   }
   if (next) ({ row, col } = next);
+  // Widths alone, with no cell being edited: only the line that holds them changes.
+  if (!e && (resized || op === 'autoWidth')) {
+    const line = view.state.doc.line(view.state.doc.lineAt(t.from).number + 1);
+    const insert = `${line.text.match(LEAD)![0]}| ${delimiterCells(sep, widths).join(' | ')} |`;
+    if (insert !== line.text) view.dispatch({ changes: { from: line.from, to: line.to, insert }, userEvent: 'input.table' });
+    // So Ctrl+Z and Ctrl+S work straight after.
+    view.focus();
+    return;
+  }
+  // The line keeps its own dashes unless there are widths to write, or to take out.
+  const ruled = widths || t.widths ? delimiterCells(sep, widths) : sep;
   pendingFocus = { view, from: t.from, row, col };
-  dispatchThenFocus(view, { changes: { from: t.from, to: t.to, insert: formatTable(rows, sep, t.prefix) }, userEvent: 'input.table' });
+  dispatchThenFocus(view, { changes: { from: t.from, to: t.to, insert: formatTable(rows, ruled, t.prefix) }, userEvent: 'input.table' });
 }
 
 const TOOLS: [TableOp, string, string][] = [
@@ -522,6 +632,7 @@ const TOOLS: [TableOp, string, string][] = [
   ['alignLeft', 'Left', 'Align this column left'],
   ['alignCenter', 'Centre', 'Centre this column'],
   ['alignRight', 'Right', 'Align this column right'],
+  ['autoWidth', 'Fit widths', 'Fit every column to its text again (drag a column line to set a width)'],
   ['deleteRow', 'Delete row', 'Delete this row'],
   ['deleteCol', 'Delete column', 'Delete this column'],
   ['deleteTable', 'Delete table', 'Delete the whole table'],

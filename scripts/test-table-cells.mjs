@@ -41,6 +41,7 @@ const check = (ok, what) => {
 };
 
 const app = await electron.launch({ args: [repo], env: { ...process.env, LOCUS_USER_DATA: userData } });
+const proc = app.process();
 const win = await app.firstWindow();
 await win.setViewportSize({ width: 1500, height: 900 });
 const errors = [];
@@ -111,6 +112,94 @@ try {
   const saved = await readFile(join(workspace, 'notes', `${note}.md`), 'utf8');
   check(saved === text, 'undoing the typing and leaving each cell leaves the note as it was');
 
+  // ---------- Column widths ----------
+  const file = join(workspace, 'notes', `${note}.md`);
+  const onDisk = async () => {
+    await win.keyboard.press('Control+S');
+    await win.waitForTimeout(500);
+    return (await readFile(file, 'utf8')).split('\n');
+  };
+  const heads = () => table.locator('th').evaluateAll((l) => l.map((h) => Math.round(h.getBoundingClientRect().width)));
+  const dragLine = async (t, col, dx, drop = true) => {
+    const b = await t.locator(`th[data-col="${col}"]`).boundingBox();
+    await win.mouse.move(b.x + b.width - 1, b.y + 40);
+    await win.mouse.down();
+    await win.mouse.move(b.x + b.width - 1 + dx / 2, b.y + 40);
+    await win.mouse.move(b.x + b.width - 1 + dx, b.y + 40, { steps: 4 });
+    if (drop) await win.mouse.up();
+    await win.waitForTimeout(200);
+  };
+  const ruler = (l) => l.slice(1, -1).split('|').map((c) => c.split('-').length - 1);
+  const near = (a, b) => Math.abs(a - b) <= 12;
+  const w0 = await heads();
+  await dragLine(table, 0, 120, false);
+  await win.keyboard.press('Escape');
+  await win.mouse.up();
+  check((await heads()).join() === w0.join() && (await onDisk()).join('\n') === text, 'Escape while dragging puts the widths back');
+  await dragLine(table, 0, 120);
+  const w1 = await heads();
+  let lines = await onDisk();
+  check(near(w1[0], w0[0] + 120), `dragging a column line widens the column (${w0} → ${w1})`);
+  check(ruler(lines[5]).length === 3 && lines.filter((l, i) => l !== text.split('\n')[i]).length === 1, `only the alignment line changes (${lines[5]})`);
+  check(!(await table.locator('.editing-cell').count()), '…and no cell is opened');
+  const fits = await measure(1, 1);
+  check(!fits.tableScrolls && !fits.noteScrolls && fits.tableRight <= fits.noteRight + 1, '…and the table stays inside the note');
+  await win.screenshot({ path: join(out, 'widths.png') });
+  await win.keyboard.press('Control+Z');
+  check((await onDisk()).join('\n') === text && (await heads()).join() === w0.join(), 'one undo takes the resize back');
+  await win.keyboard.press('Control+Y');
+  check((await heads()).join() === w1.join(), 'redo brings it back');
+  await dragLine(table, 1, -80);
+  const w2 = await heads();
+  check(near(w2[1], w1[1] - 80) && near(w2[2], w1[2]), `narrowing a column leaves the others (${w1} → ${w2})`);
+  // A resize while a cell is being edited keeps what was typed.
+  const open = async (row, col) => {
+    const b = await table.locator(`[data-row="${row}"][data-col="${col}"]`).boundingBox();
+    await win.mouse.click(b.x + b.width - 9, b.y + 6);
+    await table.locator('.editing-cell .cm-content').waitFor({ timeout: 5000 });
+  };
+  await open(1, 0);
+  await win.keyboard.press('Control+End');
+  await win.keyboard.type(' typed');
+  await dragLine(table, 0, 40);
+  await win.keyboard.type('!');
+  check(/typed!/.test(await table.locator('.editing-cell').innerText()), 'resizing with a cell open keeps the typing, and the cell');
+  // Columns added, aligned and removed keep the others' widths.
+  const w3 = await heads();
+  await table.locator('.cm-table-tools [data-op="alignCenter"]').click();
+  await win.waitForTimeout(150);
+  check((await heads()).join() === w3.join() && (await table.locator('th').first().evaluate((h) => h.style.textAlign)) === 'center', 'aligning a column keeps the widths');
+  await table.locator('.cm-table-tools [data-op="colRight"]').click();
+  await win.waitForTimeout(150);
+  const w4 = await heads();
+  check(w4.length === 4 && near(w4[2], w3[1]) && near(w4[3], w3[2]), `a new column finds room (${w3} → ${w4})`);
+  await table.locator('.cm-table-tools [data-op="deleteCol"]').click();
+  await win.waitForTimeout(150);
+  check((await heads()).length === 3 && near((await heads())[2], w3[2]), 'and removing it keeps the rest');
+  await win.keyboard.press('Escape');
+  lines = await onDisk();
+  check(ruler(lines[5]).length === 3 && /typed!/.test(lines[6]), 'saved with its widths');
+  // Closing and opening the note.
+  const kept = await heads();
+  await win.locator('[data-pane="notes"] .tab.active .close, [data-pane="notes"] .tab.on .close, [data-pane="notes"] .tab .close').last().click();
+  await table.waitFor({ state: 'detached' });
+  await win.keyboard.press('Control+O');
+  await win.getByPlaceholder('Find a file by name').fill(note);
+  await win.locator('.tree-row', { hasText: `${note}.md` }).first().waitFor();
+  await win.keyboard.press('Enter');
+  await table.waitFor();
+  await win.waitForTimeout(500);
+  check((await heads()).join() === kept.join(), 'the widths are there when the note is opened again');
+  const hb = await table.locator('th[data-col="1"]').boundingBox();
+  await win.mouse.dblclick(hb.x + hb.width - 1, hb.y + 40);
+  await win.waitForTimeout(200);
+  await win.screenshot({ path: join(out, 'fit.png') });
+  check(!(await table.locator('table.sized').count()) && /^\| :---: \| --- \| --- \|$/.test((await onDisk())[5]), 'double-clicking a line fits the text again');
+  // Lines padded by another app are not widths.
+  await writeFile(file, text.replace('| --- | --- | --- |', '|---------|-----------------------|--------|'));
+  await win.waitForTimeout(1200);
+  check(!(await table.locator('table.sized').count()) && (await heads()).join() === w0.join(), 'a table padded by another app looks as before');
+
   // ---------- A table inside a quote ----------
   const quotedPath = join(workspace, 'notes', 'quoted-table.md');
   await writeFile(quotedPath, '# Quoted\n\n> **Book:** one line\n> **Links** the next\n\n> | Item | Status |\n> |---|---|\n> | I.1 Professionalism | ◐ started |\n> | I.4 Value | ✅ |\n\nAfter.\n');
@@ -146,13 +235,19 @@ try {
     tableLines.length === 5 && tableLines.every((l) => l.startsWith('> |')) && /> \| I\.1 Professionalism \| done \|/.test(quotedNow),
     `editing it and adding a row keeps every line inside the quote (${JSON.stringify(tableLines)})`,
   );
+  await dragLine(qt, 0, 60);
+  await win.keyboard.press('Control+S');
+  await win.waitForTimeout(500);
+  const ql = (await readFile(quotedPath, 'utf8')).split('\n').filter((l) => l.includes('|'));
+  check(ql.length === 5 && ql.every((l) => l.startsWith('> |')) && /-{10}/.test(ql[1]) && (await qt.locator('table.sized').count()) === 1, `a table in a quote can be resized (${ql[1]})`);
   await rm(quotedPath, { force: true });
 } catch (e) {
   check(false, String(e).split('\n')[0]);
   await win.screenshot({ path: join(out, 'error.png') }).catch(() => undefined);
 }
 check(errors.length === 0, `no page errors${errors.length ? ` (${errors[0]})` : ''}`);
-await app.close();
+await Promise.race([app.close(), new Promise((r) => setTimeout(r, 8000))]);
+proc.kill();
 await rm(join(workspace, 'notes', `${note}.md`), { force: true });
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);

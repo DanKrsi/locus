@@ -56,6 +56,12 @@ test('tables keep their column alignment', () => {
   );
 });
 
+test('tables keep the column widths set in the note', () => {
+  const out = html(`> | A | B |\n> | ${'-'.repeat(20)} | ${'-'.repeat(60)}:${' '.repeat(20)} |\n> | x | y |`);
+  assert.match(out, /<table class="sized" style="width:80%"><colgroup><col style="width:25.00%"><col style="width:75.00%"><\/colgroup><thead>/);
+  assert.match(out, /<td style="text-align:right">y<\/td>/);
+});
+
 test('code blocks are not run through the formatter', () => {
   assert.equal(html('```py\nx = *1*\n```'), '<pre><code class="language-py">x = *1*</code></pre>');
   assert.equal(html('---'), '<hr>');

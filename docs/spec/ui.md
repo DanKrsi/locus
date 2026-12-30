@@ -149,7 +149,11 @@ files is refused rather than written into.
   wraps inside it, so the table never grows past the note. Tab / Shift+Tab and Enter move between cells,
   Tab from the last cell adds a row, Esc finishes. While a cell is edited, buttons under the
   table insert a row above or below, a column left or right, align the column (left, centre,
-  right; the same button again clears it), or delete the row, column or table.
+  right; the same button again clears it), fit the widths, or delete the row, column or table.
+  Dragging the line at a column's right edge sets its width (Esc while dragging puts it back). The table
+  grows as far as the note is wide; then the columns to the right give way, and longer text wraps. Double-clicking a
+  line, or **Fit widths**, fits every column to its text again. Widths are kept in the note (link format §2.8),
+  through adding, removing and aligning columns, and in exports.
 - The file on disk is the source of truth: only edited lines change; line endings and
   encoding are preserved. Autosave after a pause, with a small "Saved" toast. Closing the window
   saves the last words first; if something can't be saved it says why, and closing again leaves.

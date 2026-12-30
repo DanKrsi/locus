@@ -2,6 +2,7 @@
 // is parsed with the same grammar the editor uses, so what comes out matches what was on screen.
 import { parser as baseParser, GFM } from '@lezer/markdown';
 import type { SyntaxNode, Tree } from '@lezer/common';
+import { columnWidths } from './tablewidths.ts';
 import { basename, isEmbed, parseDestination, splitLinkTarget } from './link.ts';
 
 const parser = baseParser.configure(GFM);
@@ -236,7 +237,12 @@ export function renderMarkdown(md: string, opts: RenderOptions): string {
         const row = (r: SyntaxNode, tag: 'th' | 'td') => `<tr>${cells(r).map((c, i) => cell(c, i, tag)).join('')}</tr>`;
         const head = rows.find((r) => r.name === 'TableHeader');
         const body = rows.filter((r) => r.name === 'TableRow');
-        return `<table>${head ? `<thead>${row(head, 'th')}</thead>` : ''}<tbody>${body.map((r) => row(r, 'td')).join('')}</tbody></table>`;
+        const widths = delim && columnWidths(md.slice(delim.from, delim.to));
+        const total = widths ? widths.reduce((a, b) => a + b, 0) : 0;
+        const open = widths
+          ? `<table class="sized" style="width:${total}%"><colgroup>${widths.map((w) => `<col style="width:${((w / total) * 100).toFixed(2)}%">`).join('')}</colgroup>`
+          : '<table>';
+        return `${open}${head ? `<thead>${row(head, 'th')}</thead>` : ''}<tbody>${body.map((r) => row(r, 'td')).join('')}</tbody></table>`;
       }
       case 'HTMLBlock':
       case 'Comment':

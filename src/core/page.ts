@@ -35,6 +35,8 @@ pre code { background: none; border: 0; padding: 0; font-size: 0.86em; }
 hr { border: 0; border-top: 1px solid var(--border); margin: 1.6em 0; }
 img { max-width: 100%; height: auto; border-radius: 6px; }
 table { border-collapse: collapse; margin: 0.9em 0; font-size: 0.95em; }
+table.sized { table-layout: fixed; }
+table.sized th, table.sized td { overflow-wrap: break-word; }
 th, td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
 th { background: var(--accent-soft); font-weight: 600; }
 a.embed-link, a.embed-link:hover { text-decoration: none; font-weight: normal; color: inherit; }

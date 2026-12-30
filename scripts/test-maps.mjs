@@ -260,6 +260,12 @@ try {
   const offered = () => win.locator('.map-view-menu .chip').allInnerTexts();
   await win.locator('.map-view-menu .seg button', { hasText: 'Workspace' }).click();
   check(await until(async () => (await offered()).includes('Another trip 0')), 'Workspace offers every label', await offered());
+  // The view the map opens in, with a note beside it: that note's labels, the rest behind a button.
+  await win.locator('.map-view-menu .seg button', { hasText: 'Only this' }).click();
+  check((await offered()).join() === 'Day 2', "the default view offers the open note's labels", await offered());
+  await win.locator('.map-view-menu').getByRole('button', { name: /more in the workspace/ }).click();
+  check((await offered()).includes('Another trip 0'), 'and the rest of the workspace is a click away', await offered());
+  await win.locator('.map-view-menu .seg button', { hasText: 'Workspace' }).click();
   if (process.env.OLD_ROWS) await win.addStyleTag({ content: '.map-view-menu { grid-auto-rows: auto !important; }' });
   const gap = await win.evaluate(() => { const m = document.querySelector('.map-view-menu'); return [m.scrollHeight > m.clientHeight, m.querySelector('.seg + .small').getBoundingClientRect().top - m.querySelector('.seg button').getBoundingClientRect().bottom]; });
   check(gap[0] && gap[1] >= 0, 'a long list of labels scrolls, and covers nothing', gap);

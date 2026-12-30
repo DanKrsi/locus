@@ -407,8 +407,9 @@ One map per workspace: places, areas and routes, each a small `.mapitem` file in
   Click a picture to fill the map with it; click again, or Escape, to go back.
   With several pictures, the arrows at its sides or the arrow keys go through them.
 - **Corner button**: Only this (default), This note, Whole workspace; everything beyond the link's own
-  target is fainter. In This note, only the labels the note links to are offered (if it links to none, those of the
-  places it cites); a button shows the others on its places. Labels switch on and off, any or all of them, and what they show can be cited.
+  target is fainter. In Only this and This note, only the labels the note in front links to are offered (if it links to none, those
+  of the places it cites); a button shows the others: the rest of the workspace's, or those on its places. Whole workspace,
+  or Only this beside a note with no map labels, offers them all. Labels switch on and off, any or all of them, and what they show can be cited.
 - **Eye button** beside it: hides every pin, area and route, and brings them back. Following a map link,
   editing or placing an item, or choosing what to show brings them back too.
 - **Escape** closes what is open on the map (its menus first), then clears the link's target, labels and

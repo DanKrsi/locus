@@ -262,18 +262,20 @@ export const noteTargets = (s: MapState): MapTarget[] =>
 const noteItems = (s: MapState): MapEntry[] => noteTargets(s).flatMap((t) => targetItems(s.entries, t));
 
 /**
- * The labels to choose from. In This note: those the note itself links to (and any already chosen);
- * `more` has the others its places carry, which may belong to other notes. A note that links to
- * no label offers those of its places.
+ * The labels to choose from: those the note in front links to (and any already chosen), or if it links
+ * to none, those of its places. `more` has the others: in This note, the ones its places carry, which may
+ * belong to other notes; in Only this, the rest of the workspace. Workspace offers every label, and so does
+ * Only this when the note has none.
  */
 export function offeredLabels(s: MapState): { labels: string[]; more: string[] } {
   const every = allLabels(s.entries);
-  if (s.scope !== 'note') return { labels: every, more: [] };
+  if (s.scope === 'all') return { labels: every, more: [] };
   const linked = noteTargets(s).flatMap((t) => (isLabels(t) ? t.labels : []));
   const carried = allLabels(noteItems(s));
   const own = every.some((l) => linked.includes(l)) ? linked : carried;
+  if (s.scope === 'this' && !every.some((l) => own.includes(l))) return { labels: every, more: [] };
   const labels = every.filter((l) => own.includes(l) || s.labels.includes(l));
-  return { labels, more: carried.filter((l) => !labels.includes(l)) };
+  return { labels, more: (s.scope === 'this' ? every : carried).filter((l) => !labels.includes(l)) };
 }
 
 /** What is on the map: `main` in full, the rest fainter. A route brings its stops along. */

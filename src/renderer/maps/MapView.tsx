@@ -250,6 +250,7 @@ export default function MapView({ visible }: { visible: boolean }) {
 
   const entry = card ? entryOf(card.id) : undefined;
   const offered = offeredLabels(s);
+  const chosen = !!s.target || (s.editorOpen && !!s.editing && !s.cleared);
   const [moreLabels, setMoreLabels] = useState(false);
   useEffect(() => setMoreLabels(false), [viewOpen, s.scope, s.note]);
   const picked = s.selected.map(entryOf).filter((e): e is MapEntry => !!e);
@@ -343,7 +344,7 @@ export default function MapView({ visible }: { visible: boolean }) {
               <Icon name={s.hidden ? 'eyeOff' : 'eye'} />{s.hidden && ' Hidden'}
             </button>
             <button className="outline map-view-button" aria-expanded={viewOpen} title="Choose what the map shows" onClick={() => setViewOpen(!viewOpen)}>
-              <Icon name="layers" /> {viewName(s.scope, !!s.target || (s.editorOpen && !!s.editing && !s.cleared))}
+              <Icon name="layers" /> {viewName(s.scope, chosen || s.labels.length > 0)}
               {s.labels.length > 0 && ` · ${s.labels.length} label${s.labels.length > 1 ? 's' : ''}`}
             </button>
           </div>
@@ -356,9 +357,9 @@ export default function MapView({ visible }: { visible: boolean }) {
                 ))}
               </div>
               <div className="muted small">
-                {s.scope === 'this' ? 'What the link you followed points at.' : s.scope === 'note' ? 'Also everything the note on the left cites, fainter.' : 'Also everything in the workspace, fainter.'}
+                {s.scope === 'this' ? (chosen ? 'What the link you followed points at.' : s.labels.length ? 'What has the labels chosen below.' : 'Nothing is picked, so everything shows.') : s.scope === 'note' ? 'Also everything the note on the left cites, fainter.' : 'Also everything in the workspace, fainter.'}
               </div>
-              <div className="lab">Labels</div>
+              <div className="lab">{offered.more.length > 0 ? 'Labels in this note' : 'Labels'}</div>
               <div className="chips">
                 {[...offered.labels, ...(moreLabels ? offered.more : [])].map((l) => (
                   <button key={l} className={'chip' + (s.labels.includes(l) ? ' on' : '')} aria-pressed={s.labels.includes(l)} onClick={() => setView({ labels: s.labels.includes(l) ? s.labels.filter((x) => x !== l) : [...s.labels, l], target: null })}>{l}</button>
@@ -366,8 +367,8 @@ export default function MapView({ visible }: { visible: boolean }) {
                 {!offered.labels.length && <span className="muted small">{allLabels(s.entries).length ? 'Nothing this note cites has a label. Workspace shows them all.' : 'No labels yet. Add them to an item under Edit.'}</span>}
               </div>
               {offered.more.length > 0 && (
-                <button className="small" style={{ justifySelf: 'start' }} aria-expanded={moreLabels} title="Labels this note doesn't link to, on places it does" onClick={() => setMoreLabels(!moreLabels)}>
-                  {moreLabels ? 'Show only this note’s labels' : `${offered.more.length} more on these places`}
+                <button className="small" style={{ justifySelf: 'start' }} aria-expanded={moreLabels} title={s.scope === 'this' ? "Labels from the rest of the workspace" : "Labels this note doesn't link to, on places it does"} onClick={() => setMoreLabels(!moreLabels)}>
+                  {moreLabels ? 'Show only this note’s labels' : `${offered.more.length} more ${s.scope === 'this' ? 'in the workspace' : 'on these places'}`}
                 </button>
               )}
               {s.labels.length > 1 && (

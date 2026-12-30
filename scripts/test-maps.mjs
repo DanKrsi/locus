@@ -264,13 +264,15 @@ try {
   const gap = await win.evaluate(() => { const m = document.querySelector('.map-view-menu'); return [m.scrollHeight > m.clientHeight, m.querySelector('.seg + .small').getBoundingClientRect().top - m.querySelector('.seg button').getBoundingClientRect().bottom]; });
   check(gap[0] && gap[1] >= 0, 'a long list of labels scrolls, and covers nothing', gap);
   await win.locator('.map-view-menu .seg button', { hasText: 'This note' }).click();
-  check(!(await offered()).some((l) => /Another trip/.test(l)) && (await offered()).includes('Day 2'), "This note offers only its own places' labels", await offered());
+  check(!(await offered()).some((l) => /Another trip/.test(l)) && (await offered()).join() === 'Day 2', 'This note offers only the labels it links to', await offered());
   await shot('2b-note-labels');
   await rm(elsewhere);
   await win.locator('.map-view-menu .seg button', { hasText: 'Workspace' }).click();
   await until(async () => !(await offered()).includes('Another trip 0'));
   await win.locator('.map-view-menu .seg button', { hasText: 'This note' }).click();
   await win.locator('.map-view-menu .chip', { hasText: 'Day 2' }).click();
+  await win.locator('.map-view-menu').getByRole('button', { name: /more on these places/ }).click();
+  check((await offered()).includes('food'), 'the others on its places are a click away', await offered());
   await win.locator('.map-view-menu .chip', { hasText: 'food' }).click();
   await win.locator('.map-view-menu .seg button', { hasText: 'All of these' }).click();
   check(/Cite this 1 item/.test(await win.locator('.map-view-menu').innerText()), 'labels combine: all of them', await win.locator('.map-view-menu').innerText());

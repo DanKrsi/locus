@@ -261,10 +261,19 @@ export const noteTargets = (s: MapState): MapTarget[] =>
 /** What the note in front cites, itself or through a label. */
 const noteItems = (s: MapState): MapEntry[] => noteTargets(s).flatMap((t) => targetItems(s.entries, t));
 
-/** The labels to choose from: in This note only those its items carry, and any already chosen. */
-export function offeredLabels(s: MapState): string[] {
-  const from = allLabels(s.scope === 'note' ? noteItems(s) : s.entries);
-  return allLabels(s.entries).filter((l) => from.includes(l) || s.labels.includes(l));
+/**
+ * The labels to choose from. In This note: those the note itself links to (and any already chosen);
+ * `more` has the others its places carry, which may belong to other notes. A note that links to
+ * no label offers those of its places.
+ */
+export function offeredLabels(s: MapState): { labels: string[]; more: string[] } {
+  const every = allLabels(s.entries);
+  if (s.scope !== 'note') return { labels: every, more: [] };
+  const linked = noteTargets(s).flatMap((t) => (isLabels(t) ? t.labels : []));
+  const carried = allLabels(noteItems(s));
+  const own = every.some((l) => linked.includes(l)) ? linked : carried;
+  const labels = every.filter((l) => own.includes(l) || s.labels.includes(l));
+  return { labels, more: carried.filter((l) => !labels.includes(l)) };
 }
 
 /** What is on the map: `main` in full, the rest fainter. A route brings its stops along. */

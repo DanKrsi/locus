@@ -249,6 +249,9 @@ export default function MapView({ visible }: { visible: boolean }) {
   }, [visible]);
 
   const entry = card ? entryOf(card.id) : undefined;
+  const offered = offeredLabels(s);
+  const [moreLabels, setMoreLabels] = useState(false);
+  useEffect(() => setMoreLabels(false), [viewOpen, s.scope, s.note]);
   const picked = s.selected.map(entryOf).filter((e): e is MapEntry => !!e);
   const withLabels = s.entries.filter((e) => s.labels.length && matchLabels(e.item, s.labels, s.mode));
 
@@ -357,11 +360,16 @@ export default function MapView({ visible }: { visible: boolean }) {
               </div>
               <div className="lab">Labels</div>
               <div className="chips">
-                {offeredLabels(s).map((l) => (
+                {[...offered.labels, ...(moreLabels ? offered.more : [])].map((l) => (
                   <button key={l} className={'chip' + (s.labels.includes(l) ? ' on' : '')} aria-pressed={s.labels.includes(l)} onClick={() => setView({ labels: s.labels.includes(l) ? s.labels.filter((x) => x !== l) : [...s.labels, l], target: null })}>{l}</button>
                 ))}
-                {!offeredLabels(s).length && <span className="muted small">{allLabels(s.entries).length ? 'Nothing this note cites has a label. Workspace shows them all.' : 'No labels yet. Add them to an item under Edit.'}</span>}
+                {!offered.labels.length && <span className="muted small">{allLabels(s.entries).length ? 'Nothing this note cites has a label. Workspace shows them all.' : 'No labels yet. Add them to an item under Edit.'}</span>}
               </div>
+              {offered.more.length > 0 && (
+                <button className="small" style={{ justifySelf: 'start' }} aria-expanded={moreLabels} title="Labels this note doesn't link to, on places it does" onClick={() => setMoreLabels(!moreLabels)}>
+                  {moreLabels ? 'Show only this note’s labels' : `${offered.more.length} more on these places`}
+                </button>
+              )}
               {s.labels.length > 1 && (
                 <div className="seg">
                   <button className={s.mode === 'any' ? 'on' : ''} aria-pressed={s.mode === 'any'} onClick={() => setView({ mode: 'any' })}>Any of these</button>

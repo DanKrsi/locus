@@ -609,28 +609,25 @@ await step('file moved outside the app offers Fix links', async () => {
 });
 
 await step('history: what changed, open a file as it was, browse a version', async () => {
+  const pane = win.locator('.workspace-dialog');
   await win.keyboard.press('Control+P');
   await win.locator('.locus-dialog').getByRole('button', { name: 'Version history' }).click();
-  await win.locator('.history-item', { hasText: 'Retry refactor: exponential' }).click();
-  await win.locator('.history-detail .tree-row', { hasText: 'sleep_util.py' }).waitFor({ timeout: 10000 });
-  await win.locator('.history-detail .tree-row', { hasText: 'client.py' }).waitFor();
+  await pane.locator('.history-item', { hasText: 'Retry refactor: exponential' }).click();
+  await pane.getByLabel('Compared with').selectOption('before');
+  await pane.locator('.ws-tree .tree-row', { hasText: 'sleep_util.py' }).waitFor({ timeout: 10000 });
+  await pane.locator('.ws-tree .tree-row', { hasText: 'client.py' }).waitFor();
   await shot('history');
-  await win.locator('.history-detail .tree-row', { hasText: 'client.py' }).click();
+  await pane.locator('.ws-tree .tree-row .name', { hasText: 'client.py' }).click();
   await win.locator('.tab.active .badge.mark').waitFor({ timeout: 10000 });
+  // An older version shown in Open is the one the workspace window starts on.
   await win.keyboard.press('Control+P');
-  await win.locator('.locus-dialog').getByRole('button', { name: 'Version history' }).click();
-  await win.locator('.history-item', { hasText: 'Before retry refactor' }).click();
-  await win.getByRole('button', { name: 'Browse all files from this version' }).click();
-  // Folders start folded; open them to see what was deleted later.
+  const before = await win.locator('.locus-dialog select option', { hasText: 'Before retry refactor' }).getAttribute('value');
+  await win.locator('.locus-dialog select').selectOption(before);
   await win.getByRole('button', { name: 'Expand all' }).click();
   await win.getByText('deleted later').first().waitFor({ timeout: 10000 });
   await shot('browser-old-version');
-  // Version history from the browser opens on the version being shown; Back returns to it.
   await win.locator('.locus-dialog').getByRole('button', { name: 'Version history' }).click();
-  await win.locator('.history-item.selected', { hasText: 'Before retry refactor' }).waitFor({ timeout: 5000 });
-  await win.getByRole('button', { name: 'Back to files' }).click();
-  await win.getByRole('button', { name: 'Expand all' }).click();
-  await win.getByText('deleted later').first().waitFor({ timeout: 10000 });
+  await pane.locator('.history-item.selected', { hasText: 'Before retry refactor' }).waitFor({ timeout: 5000 });
   await win.keyboard.press('Escape');
   // Opening the browser again starts at the latest version.
   await win.keyboard.press('Control+P');

@@ -67,6 +67,8 @@ export interface NotesHandle {
   refresh(): void;
   revealHeading(path: string, slug: string): void;
   reloadFromDisk(): Promise<void>;
+  /** Closes the tabs of files that were taken out of the workspace, without writing them back. */
+  closeGone(paths: string[]): Promise<void>;
   /** Follows a file or folder move for open notes. */
   handleMove(from: string, to: string): void;
   /** Opens a note and flashes a line ("Cited in" jumps). */
@@ -751,6 +753,9 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
           return;
         }
       }
+    },
+    closeGone: async (paths) => {
+      for (const path of paths) if (tabsRef.current.some((t) => t.path === path)) await close(path, true);
     },
     handleMove: (from, to) => {
       const moved = (p: string) => (p === MAP_TAB ? p : p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);

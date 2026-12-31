@@ -18,7 +18,7 @@ import { mapLines } from '../core/remap';
 import { extractLinks } from '../core/mdlinks';
 import type { Citation, NoteLinkUpdate, Settings, SharingInfo, SyncResult, UpdateStatus, Version, WorkspaceInfo } from '../shared/api';
 import { ConflictDialog, GitHubOpenDialog, ShareDialog } from './ShareDialogs';
-import { HistoryDialog } from './HistoryDialog';
+import { WorkspaceDialog, type RestoreRequest } from './WorkspaceDialog';
 import { movedPath } from '../core/rewrite';
 import { api, shortSha } from './api';
 import { DocsPane } from './docs/DocsPane';
@@ -120,7 +120,8 @@ export function App() {
   const [versionsKey, setVersionsKey] = useState(0);
   /** Version the file browser shows; set when browsing from History, reset otherwise. */
   const [browserRev, setBrowserRev] = useState<string | undefined>();
-  const [historyOpen, setHistoryOpen] = useState(false);
+  /** The workspace window, and the version it starts on when opened from one. */
+  const [workspaceOpen, setWorkspaceOpen] = useState<{ rev?: string } | null>(null);
   const [docTabs, setDocTabs] = useState<DocTab[]>([]);
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   const [browser, setBrowser] = useState(false);
@@ -1139,6 +1140,59 @@ export function App() {
             notes.current?.refresh();
             void loadCitations();
             showToast(`${name} left as it was`);
+          },
+        },
+      ],
+    });
+  };
+
+  /** The workspace window. Notes are saved first, so what it says about them is true. */
+  const openWorkspaceWindow = async (rev?: string) => {
+    await notes.current?.saveAll();
+    setWorkspaceOpen({ rev });
+    // Saved outside Locus since? Otherwise there is nothing to check the links again for.
+    const head = (await api.versions().catch(() => []))[0]?.sha;
+    if (head !== live.current.versions[0]?.sha) void refreshVersions();
+  };
+
+  /** Shows the workspace as it is after files were put back (or taken out). */
+  const afterRestore = async (gone: string[]) => {
+    await notes.current?.closeGone(gone);
+    for (const t of live.current.docTabs) if (!t.rev && !t.external && gone.includes(t.path)) closeDoc(t.id);
+    await filesChangedRef.current();
+    await refreshVersions();
+    void refreshSharing(false);
+  };
+
+  /** Puts files, or the whole workspace, back as they were in a version (src/main/restore.ts). */
+  const restoreFiles = async ({ rev, paths, takeOutExtra }: RestoreRequest) => {
+    if ((await notes.current?.saveAll()) === false) return showToast(WAITING_NOTE);
+    setWorkspaceOpen(null);
+    const when = live.current.versions.find((v) => v.sha === rev)?.date;
+    let r;
+    try {
+      r = await runBusy('Saving a version of everything as it is now, then restoring…', () => api.restoreFiles(rev, paths, takeOutExtra));
+    } catch (e) {
+      return setNotice({ text: 'Nothing was restored.', help: ipcError(e), danger: true });
+    }
+    if (!r) return;
+    await afterRestore(r.removed);
+    const what = !paths ? 'The workspace is' : paths.length === 1 ? `${basename(paths[0])} is` : `${r.written + r.removed.length} files are`;
+    const failed = r.failed.slice(0, 3).map((f) => `${f.path.slice(1)} (${f.why})`).join(', ');
+    setNotice({
+      text: r.failed.length ? `Restored, except ${r.failed.length} file${r.failed.length === 1 ? '' : 's'}: ${failed}${r.failed.length > 3 ? '…' : ''}` : `${what} back as in the version of ${when ? longDate(when) : 'that day'}.`,
+      help: `This is an unsaved change: Save version keeps it. Undo returns everything as it was a moment ago, which is also saved as an automatic version in the ${term(terminology, 'workspace').toLowerCase()} window.${r.keptIn ? ` The Recycle Bin didn’t take the removed files, so they are in ${r.keptIn}.` : ''}`,
+      danger: r.failed.length > 0,
+      actions: [
+        {
+          label: 'Undo',
+          run: async () => {
+            await notes.current?.saveAll();
+            const before = await api.listFiles().catch(() => [] as string[]);
+            const u = await api.undoRestoreFiles().catch(() => ({ restored: 0, skipped: 0 }));
+            const after = new Set(await api.listFiles().catch(() => before));
+            await afterRestore(before.filter((f) => !after.has(f)));
+            showToast(u.skipped ? `Undone; ${u.skipped} file${u.skipped === 1 ? '' : 's'} changed since and ${u.skipped === 1 ? 'was' : 'were'} left alone` : 'Undone: everything is as it was');
           },
         },
       ],
@@ -2255,6 +2309,9 @@ export function App() {
       } else if (e.ctrlKey && e.shiftKey && k === 's') {
         e.preventDefault();
         void openSaveVersion();
+      } else if (e.ctrlKey && e.shiftKey && k === 'h') {
+        e.preventDefault();
+        void openWorkspaceWindow();
       } else if (e.ctrlKey && e.shiftKey && k === 't') {
         e.preventDefault();
         toggleTour();
@@ -2319,8 +2376,8 @@ export function App() {
               terminology={terminology}
               onSync={() => (conflicts ? setConflicts([...conflicts]) : void doSync())}
             />
-            <button className="outline" onClick={() => setShareOpen(true)}>
-              <Icon name="share" /> {term(terminology, 'share')}
+            <button className="outline" onClick={() => void openWorkspaceWindow()} title="See every file and version, compare them, and restore older ones (Ctrl+Shift+H)">
+              <Icon name="layers" /> {term(terminology, 'workspace')}
             </button>
           </>
         )}
@@ -2675,31 +2732,40 @@ export function App() {
             browserSide === 'documents'
               ? () => {
                   setBrowser(false);
-                  setHistoryOpen(true);
+                  void openWorkspaceWindow(browserRev);
                 }
               : undefined
           }
           onRename={renameFile}
         />
       )}
-      {historyOpen && ws && (
-        <HistoryDialog
-          versions={versions}
+      {workspaceOpen && ws && (
+        <WorkspaceDialog
+          root={ws.root}
+          name={ws.name}
           terminology={terminology}
-          initialSelected={browserRev}
-          onClose={() => setHistoryOpen(false)}
-          onBack={() => {
-            setHistoryOpen(false);
-            openBrowser(browserRev);
+          versions={versions}
+          initial={workspaceOpen.rev}
+          onOpen={(path, rev) => {
+            setWorkspaceOpen(null);
+            // What can be edited opens to edit; anything older, and every document, in the viewer.
+            if (!rev && (fileKind(path) === 'markdown' || isCanvas(path))) void notes.current?.open(path);
+            else openDoc(path, false, rev);
           }}
-          onOpenFile={(path, sha) => {
-            setHistoryOpen(false);
-            openDoc(path, false, sha);
+          onCompare={(path, older, newer) => {
+            setWorkspaceOpen(null);
+            openCompare(path, older, newer);
           }}
-          onBrowse={(sha) => {
-            setHistoryOpen(false);
-            openBrowser(sha);
+          onRestore={(r) => void restoreFiles(r)}
+          onSaveVersion={() => {
+            setWorkspaceOpen(null);
+            void openSaveVersion();
           }}
+          onShare={() => {
+            setWorkspaceOpen(null);
+            setShareOpen(true);
+          }}
+          onClose={() => setWorkspaceOpen(null)}
         />
       )}
       {shareOpen && ws && (

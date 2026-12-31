@@ -396,6 +396,32 @@ export function routeText(item: MapItem): string {
   return kmText(km) + (all ? ` · ${minutesText(legs.reduce((s, l) => s + l.minutes!, 0))}` : '');
 }
 
+/** An item in words, for reading or comparing an older version of its file: one thing to a line. */
+export function describeItem(item: MapItem, stop: (s: Stop) => string): string {
+  const out = [`# ${item.name}`, ''];
+  const line = (what: string, value?: string) => value && out.push(`- **${what}:** ${value}`);
+  const at = (p: LngLat) => `${p[1].toFixed(5)}, ${p[0].toFixed(5)}`;
+  line('Type', { place: 'Place', area: 'Area', route: 'Route' }[item.type]);
+  line('Labels', item.labels.join(', '));
+  line('When', whenText(item));
+  line('Position', item.at && at(item.at));
+  line('Corners', item.box && `${at([item.box[0], item.box[1]])} to ${at([item.box[2], item.box[3]])}`);
+  line('Icon', item.type === 'place' ? item.icon : undefined);
+  line('Colour', item.color);
+  for (const f of item.pictures) line('Picture', basename(f));
+  for (const f of item.files) line('File', basename(f));
+  if (item.stops?.length) {
+    out.push('', '## Stops', '');
+    item.stops.forEach((s, i) => {
+      const leg = i ? item.legs?.[i - 1] : undefined;
+      const way = leg && [leg.mode, leg.km !== undefined && kmText(leg.km), leg.minutes !== undefined && minutesText(leg.minutes)].filter(Boolean).join(', ');
+      out.push(`${i + 1}. ${stop(s)}${way ? ` (${way})` : ''}`);
+    });
+  }
+  if (item.notes.trim()) out.push('', '## Notes', '', item.notes.trim());
+  return out.join('\n') + '\n';
+}
+
 export function whenText(item: Pick<MapItem, 'date' | 'time'>): string {
   if (!item.date) return '';
   const d = new Date(`${item.date}T${item.time ?? '00:00'}`);

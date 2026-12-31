@@ -11,6 +11,8 @@ export interface GitResult<T extends string | Buffer = string> {
 interface Options {
   env?: Record<string, string | undefined>;
   maxBuffer?: number;
+  /** What the command reads as its input. */
+  stdin?: string;
 }
 
 type Dugite = typeof import('dugite');
@@ -29,7 +31,7 @@ async function loadDugite(): Promise<Dugite | null> {
 
 function systemGit(args: string[], cwd: string, opts: Options & { encoding: 'buffer' | 'utf8' }): Promise<GitResult<string | Buffer>> {
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       'git',
       args,
       {
@@ -44,6 +46,7 @@ function systemGit(args: string[], cwd: string, opts: Options & { encoding: 'buf
         resolve({ stdout, stderr, exitCode: code });
       },
     );
+    if (opts.stdin !== undefined) child.stdin?.end(opts.stdin);
   });
 }
 
@@ -57,7 +60,7 @@ export async function exec(args: string[], cwd: string, opts: Options & { encodi
   if (process.platform === 'win32') args = ['-c', 'core.longpaths=true', '-c', 'core.safecrlf=false', ...args];
   const encoding = opts.encoding ?? 'utf8';
   if (d) {
-    return d.exec(args, cwd, { env: opts.env, maxBuffer: opts.maxBuffer, encoding: encoding as 'buffer' }) as Promise<GitResult<string | Buffer>>;
+    return d.exec(args, cwd, { env: opts.env, maxBuffer: opts.maxBuffer, encoding: encoding as 'buffer', stdin: opts.stdin }) as Promise<GitResult<string | Buffer>>;
   }
   return systemGit(args, cwd, { ...opts, encoding });
 }

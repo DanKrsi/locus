@@ -42,7 +42,8 @@ const pkg = join(out, 'Bracket project.locus');
 const imported = join(out, 'imported');
 
 await step('share dialog offers GitHub sign-in and the file option', async () => {
-  await win.locator('.header').getByRole('button', { name: 'Share', exact: true }).click();
+  await win.locator('.header').getByRole('button', { name: 'Workspace', exact: true }).click();
+  await win.locator('.workspace-dialog').getByRole('button', { name: 'Share…' }).click();
   await win.getByRole('button', { name: 'Sign in with GitHub' }).waitFor({ timeout: 5000 });
   await win.getByRole('button', { name: /Save as a file/ }).waitFor();
   await shot('share-dialog');
@@ -185,7 +186,8 @@ await step('git terminology shows ahead/behind', async () => {
   await win.getByText('Git', { exact: true }).click();
   await win.getByRole('button', { name: 'Done' }).click();
   await win.locator('.sync-pill', { hasText: /Up to date|↓/ }).waitFor({ timeout: 5000 });
-  await win.locator('.header').getByRole('button', { name: 'Share', exact: true }).click();
+  await win.locator('.header').getByRole('button', { name: 'Repository', exact: true }).click();
+  await win.locator('.workspace-dialog').getByRole('button', { name: 'Share…' }).click();
   await win.getByText('Export git bundle').waitFor();
   await shot('git-terms-share');
   await win.getByRole('button', { name: 'Done' }).click();

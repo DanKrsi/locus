@@ -11,7 +11,7 @@ version of a file.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ ◆ Locus  Bracket project  [Save version] [Sync] [Share]                         ☀ ⚙ │ header
+│ ◆ Locus  Bracket project  [Save version] [Sync] [Workspace]                     ☀ ⚙ │ header
 ├──────────────────────────────────────┬───────────────────────────────────────┤
 │ [Review.md ●] [Design.md] Open + ⬡   │ [spec.pdf] [solver.py · Mar 3] Open   │ tabs
 │ Heading▾ B I S </> • 1. ☐ ❝ ▦ 🔗  Tour│ ‹ 22 of 36 › − Fit + │ Area │ [Cite page]│ toolbars
@@ -45,7 +45,7 @@ percentage returns to 100% (Ctrl+0 stays "normal text" in notes). Both levels ar
 ## 3. Header
 
 Logo + name · workspace name (click → open another workspace) · **Save version** ·
-sync pill and **Share** (when shared) · light/dark toggle · keyboard shortcuts (F1) · settings ⚙.
+sync pill (when shared) · **Workspace** (Ctrl+Shift+H, §3.2) · light/dark toggle · keyboard shortcuts (F1) · settings ⚙.
 
 ### 3.1 Opening files
 
@@ -60,10 +60,8 @@ is the side the file opens on.
   to the left. Old versions always open on the right.
 
 The right-hand **Open** has a selector for the version to
-show the folder as it was. Its **Version history** button leads to the history: the workspace's
-versions, and for the selected one what it changed (added, changed, moved, deleted files).
-Clicking a file there opens it as it was in that version; **Browse all files from this version**
-and **Back to files** return to the file browser. There is no global "viewing an old
+show the folder as it was. Its **Version history** button opens the workspace window (§3.2) on that
+version. There is no global "viewing an old
 version" mode: each document tab carries its own version (badge on the tab, version strip under
 the toolbar), and the file browser's version selector resets to Latest each time it opens.
 
@@ -71,6 +69,31 @@ Folders in both file browsers fold and unfold (click the folder; **Collapse all*
 at the bottom) and show how many of the listed files they hold; the left one shows only folders
 that contain notes or flowcharts. Every folder starts folded each time the browser opens.
 Searching gives a flat list.
+
+### 3.2 The workspace window
+
+**Workspace** in the header (Ctrl+Shift+H) shows every file, now and in every version.
+
+- **Left**: *As it is now*, with how many files are not saved in a version yet, then the versions.
+  Automatic ones are behind **Show N automatic versions**.
+- **Right**: the files of what is picked, as a folder tree with a search. Each is marked by how it
+  differs from what it is **Compared with**: the files now (the last version, for *As it is now*),
+  the version before it (what that version changed), or any other. **Only what's different** hides
+  the rest. A file picked from *As it is now* opens to edit when it is a note or flowchart; anything
+  older, and every document, opens in the viewer.
+- **Compare** on a file that differs opens the two versions side by side: text and notes as a diff,
+  flowcharts as two drawings, map items in words (their files are only coordinates and settings),
+  documents in two viewers.
+- **Restore**, on a file, on the ticked files and folders, or on everything. The question lists what
+  changes, what comes back, and the files the version doesn't have, with a box to remove those too
+  (to the Recycle Bin, as one folder): ticked, except for an automatic version, which often holds only part of the
+  work of its day. Everything as it is now is saved as an automatic version first; what is restored
+  lands as unsaved changes; **Undo** in the notice puts all of it back, except files edited since.
+  A note renamed since, restored on its own, keeps the name it has now, so links to it hold.
+  `.locus` is never touched, nor the branch or staged files of a repository with its own history.
+- Map items look alike to git, which would take one deleted and one added for a rename: the
+  identity in the file decides (`changesBetween` in `src/main/git.ts`).
+- The window comes back where it was left, until another workspace is opened. **Share** is here too.
 
 **Welcome screen** (shown when no workspace can be reopened): **Try the demo** first, then open a
 folder, create a workspace, open a shared `.locus` file, download from GitHub; and the recent
@@ -765,7 +788,7 @@ not the whole history. The viewer is tested in Chrome and Edge.
 
 ## 8. Sharing (later milestone)
 
-Share → sign in with GitHub (device code) → private repo created → invite by username/email →
+Workspace → Share → sign in with GitHub (device code) → private repo created → invite by username/email →
 copy open link. Sync pill: Synced / Changes to share / Updates available. Conflicts on notes
 are shown side by side (Keep mine / Keep theirs / Keep both); binary conflicts keep both
 copies. Single-file `.locus` package (git bundle) for sharing without accounts.

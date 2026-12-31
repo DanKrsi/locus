@@ -15,6 +15,8 @@ export interface Version {
   date: string;
   message: string;
   auto: boolean;
+  /** The version it followed (none: the first). */
+  parent?: string;
 }
 
 export type ChangeKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked';
@@ -24,6 +26,25 @@ export interface FileChange {
   kind: ChangeKind;
   /** Previous path for renames. */
   from?: string;
+}
+
+/** What putting files back as they were in a version would do. `from` is the name a file had then. */
+export interface RestorePlan {
+  /** Files that are there now and differ. */
+  changed: { path: string; from: string }[];
+  /** Files deleted since (or under another name now) that come back. */
+  back: { path: string; from: string }[];
+  /** Files there now that the version doesn't have. */
+  extra: string[];
+}
+
+export interface RestoreResult {
+  written: number;
+  /** Files taken out (to the Recycle Bin), because the version didn't have them. */
+  removed: string[];
+  failed: { path: string; why: string }[];
+  /** Where the files taken out are, when Windows would not put them in the Recycle Bin. */
+  keptIn?: string;
 }
 
 /** One reference found in a workspace note. */
@@ -289,6 +310,18 @@ export interface Api {
   restoreVersion(path: string, rev: string): Promise<{ had: number[] | null }>;
   /** Puts back what restoreVersion replaced: the bytes it returned, or nothing to delete again. */
   undoRestore(path: string, had: number[] | null): Promise<void>;
+  /** What restoreFiles would do; `paths` null is the whole workspace. */
+  planRestore(rev: string, paths: string[] | null): Promise<RestorePlan>;
+  /**
+   * Puts files back as they were in a version, as unsaved changes, once everything as it is now
+   * has been saved as an automatic version. `takeOutExtra` moves files the version doesn't have
+   * to the Recycle Bin.
+   */
+  restoreFiles(rev: string, paths: string[] | null, takeOutExtra: boolean): Promise<RestoreResult>;
+  /** Puts back what the last restoreFiles changed, except files edited since. */
+  undoRestoreFiles(): Promise<{ restored: number; skipped: number }>;
+  /** Changes from one version to another, or to the files as they are now. */
+  changesBetween(from: string, to?: string): Promise<FileChange[]>;
   /** Where a file that existed at `at` lives now, if it was moved outside the app. */
   findMoved(path: string, at: string): Promise<string | null>;
   /**
@@ -378,7 +411,7 @@ export const API_METHODS: (keyof Api)[] = [
   'chatState', 'chatSend', 'chatAnswer', 'chatInterrupt', 'chatNew',
   'head', 'versions', 'changesSince', 'uncommitted', 'saveVersion', 'ensureVersion', 'diffHunks',
   'getSettings', 'setSettings', 'pickExternalFiles', 'readExternal', 'fileToken', 'fileStamp', 'openExternally', 'setTitleBarColors', 'leave',
-  'renameFile', 'restoreVersion', 'undoRestore', 'findMoved', 'citations', 'versionChanges', 'updateLinks', 'undoLinkUpdate', 'ensureNoteId', 'findNoteById',
+  'renameFile', 'restoreVersion', 'undoRestore', 'planRestore', 'restoreFiles', 'undoRestoreFiles', 'changesBetween', 'findMoved', 'citations', 'versionChanges', 'updateLinks', 'undoLinkUpdate', 'ensureNoteId', 'findNoteById',
   'mapItems', 'createMapItem', 'updateMapItem', 'renameMapItem', 'renameMapLabel', 'mapSearch', 'mapBorder', 'mapRoad',
   'exportNotePage', 'exportPhone', 'planExport', 'writeExport', 'exportPackage', 'importPackage', 'openDemo', 'createDemo', 'sharingStatus', 'sync', 'conflictSides', 'resolveConflict', 'finishSync', 'abortSync',
   'githubSignInStart', 'githubSignInWait', 'githubSignOut', 'githubShare', 'githubInvite', 'githubPeople', 'githubRepos',

@@ -23,6 +23,7 @@ import { splitNoteId } from '../core/noteid';
 import { fileKind } from '../core/link';
 import type { Citation, GitHubAccount } from '../shared/api';
 import * as share from './share';
+import * as restore from './restore';
 import { noteToPage } from './export';
 import { planExport, writeExport, LIMITS } from './exportFolder';
 import * as gh from './github';
@@ -112,6 +113,8 @@ function ours(...paths: string[]) {
   for (const p of paths) ourWrites.set(p, { at: now });
   if (ourWrites.size > 500) for (const [p, w] of ourWrites) if (now - w.at > OUR_WRITE_MS) ourWrites.delete(p);
 }
+
+const fileActions: restore.FileActions = { ours: (p) => ours(p), trash: (file) => shell.trashItem(file) };
 
 /** Records a file write with what is written: it stays ours only while the file still holds it. */
 function oursWith(path: string, data: string | Uint8Array) {
@@ -613,6 +616,20 @@ const api: Api = {
     ours(path);
     if (had) await fs.writeFile(file, Buffer.from(had));
     else await fs.rm(file, { force: true });
+  },
+  async planRestore(rev, paths) {
+    return restore.planRestore(ws().root, rev, paths);
+  },
+  async restoreFiles(rev, paths, takeOutExtra) {
+    const w = ws();
+    if ((await share.conflicts(w.root)).length) throw new Error('A sync is waiting for you to choose between two copies of a file. Finish that first.');
+    return restore.restoreFiles(w.root, w.managed, rev, paths, takeOutExtra, `${git.AUTO_PREFIX} (before restoring ${paths ? `${paths.length} file${paths.length === 1 ? '' : 's'}` : 'the workspace'})`, fileActions);
+  },
+  async undoRestoreFiles() {
+    return restore.undoRestoreFiles(ws().root, fileActions);
+  },
+  async changesBetween(from, to) {
+    return (await git.changesBetween(ws().root, from, to)).filter((c) => !c.path.startsWith('/.locus/'));
   },
   async updateLinks(changes, message) {
     const w = ws();

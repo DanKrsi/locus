@@ -1,6 +1,6 @@
 // Viewing a note or a flowchart on the right (UI spec §5.1): the same formatted view as editing on
 // the left, read-only, with links that open what they cite. "Edit" opens it on the left.
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { EditorView } from '@codemirror/view';
 import { slugify } from '../../core/link';
 import { decodeText } from '../files';
@@ -103,6 +103,8 @@ export function NoteViewer({ data, reveal, onCite, handle, zoom = 1, callbacks, 
 }
 
 export function FlowViewer({ data, onCite, handle, callbacks, onEdit }: Props) {
+  // Two versions of a flowchart are often the same length: only the text tells them apart.
+  const text = useMemo(() => decodeText(data).text, [data]);
   useEffect(() => {
     handle({ citeTarget: () => ({ loc: {} }) });
     return () => handle(null);
@@ -117,8 +119,8 @@ export function FlowViewer({ data, onCite, handle, callbacks, onEdit }: Props) {
       </div>
       <div className="flow-wrap">
         <FlowEditor
-          key={data.byteLength + ':' + data[0]}
-          initialText={decodeText(data).text}
+          key={text}
+          initialText={text}
           callbacks={callbacks}
           readOnly
           onChange={() => undefined}

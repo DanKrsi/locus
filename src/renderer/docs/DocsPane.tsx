@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { basename, isLegacyOffice, parseDestination, type FileKind, type Location } from '../../core/link';
 import type { Citation, Terminology, Version } from '../../shared/api';
 import { api } from '../api';
-import { loadBytes } from '../files';
+import { decodeText, loadBytes } from '../files';
 import { Icon, kindIcon } from '../icons';
 import { LATEST, type DocTab } from '../model';
 import { term, versionBadge, longDate } from '../terms';
@@ -17,10 +17,11 @@ import { CiteModeContext, type CiteMode } from '../viewers/CiteButton';
 import { ZoomControl } from '../zoom';
 import { FlowViewer, NoteViewer, type NoteCallbacks } from '../viewers/NoteViewer';
 import { isCanvas } from '../../core/canvas';
+import { describeItem, isMapItem, parseItem, stopName } from '../../core/mapitem';
 import { ContextMenu, type MenuItem, type MenuState } from '../menus';
 import type { CiteMark, RevealRequest, ViewerHandle } from '../viewers/types';
 import { Loading } from '../Loading';
-import { MAP_TAB } from '../maps/store';
+import { MAP_TAB, mapState } from '../maps/store';
 
 /** The map is a large library, so it is loaded when a map is first shown. */
 const MapView = lazy(() => import('../maps/MapView'));
@@ -263,6 +264,15 @@ function ViewerBody({ kind, onZoom, noteCallbacks, onEdit, ...props }: BodyProps
   return <UnsupportedViewer path={props.path} onOpenExternally={() => api.openExternally(props.path)} onCite={props.onCite} handle={props.handle} />;
 }
 
+function itemInWords(data: Uint8Array | null): Uint8Array | null {
+  if (!data) return null;
+  try {
+    return new TextEncoder().encode(describeItem(parseItem(decodeText(data).text), (s) => s.name ?? stopName(mapState().entries, s)));
+  } catch {
+    return data; // not readable as an item: the file as it is
+  }
+}
+
 function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: boolean; hop?: VersionHop }) {
   const main = useBytes(tab.path, tab.external, tab.rev, true, p.diskKey);
   // A version hop plays once the new version's content is in and laid out: the content slides in
@@ -300,6 +310,11 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
   const marks = useMemo(() => marksFor(p.citations, tab.path, tab.rev), [p.citations, tab.path, tab.rev]);
   const allCites = useMemo(() => p.citations.filter((c) => c.path === tab.path), [p.citations, tab.path]);
   const onMark = (m: CiteMark) => p.onOpenCitation(m);
+  // An older map item is read, and compared, in words: its file is only coordinates and settings.
+  const isItem = isMapItem(tab.path);
+  const mainData = useMemo(() => (isItem ? itemInWords(main.data) : main.data), [isItem, main.data]);
+  const leftData = useMemo(() => (isItem ? itemInWords(left.data) : left.data), [isItem, left.data]);
+  const kind = isItem ? 'markdown' : tab.kind;
   const leftTab: DocTab = { ...tab, id: `${tab.id}:left`, rev: leftRev, compare: undefined, reveal: undefined };
 
   // Where the reader is in this document (the right side when comparing), kept as they scroll.
@@ -347,14 +362,15 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
         <div>{error}</div>
       </div>
     );
-  } else if (!main.data || (tab.compare && !left.data)) {
+  } else if (!mainData || (tab.compare && !leftData)) {
     body = <Loading name={basename(tab.path)} source={{ path: tab.path, external: tab.external, rev: tab.rev }} />;
-  } else if (tab.compare && left.data) {
+  } else if (tab.compare && leftData) {
     const head = (
       <CompareBar
         tab={tab}
         terminology={p.terminology}
         versionsKey={p.versionsKey}
+        versionDate={p.versionDate}
         onLeft={(rev) => p.onCompare(tab, rev ?? LATEST)}
         onRight={(rev) => p.onChangeRev(tab, rev)}
         onSwap={() => {
@@ -365,10 +381,10 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
       />
     );
     body =
-      tab.kind === 'code' || tab.kind === 'map' || tab.kind === 'markdown' ? (
+      !isCanvas(tab.path) && (kind === 'code' || kind === 'markdown') ? (
         <div className="compare-wrap">
           {head}
-          <DiffViewer left={left.data} right={main.data} path={tab.path} reveal={sides.right} />
+          <DiffViewer left={leftData} right={mainData} path={tab.path} reveal={sides.right} />
         </div>
       ) : (
         <div className="compare-wrap">
@@ -379,7 +395,7 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
               <ViewerBody
                 kind={tab.kind}
                 path={tab.path}
-                data={left.data}
+                data={leftData}
                 marks={marksFor(p.citations, tab.path, leftRev)}
                 onMark={onMark}
                 onCite={() => p.onCite(leftTab)}
@@ -395,7 +411,7 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
               <ViewerBody
                 kind={tab.kind}
                 path={tab.path}
-                data={main.data}
+                data={mainData}
                 marks={marks}
                 onMark={onMark}
                 reveal={sides.right ?? tab.reveal}
@@ -413,9 +429,9 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
   } else {
     body = (
       <ViewerBody
-        kind={tab.kind}
+        kind={kind}
         path={tab.path}
-        data={main.data}
+        data={mainData}
         reveal={tab.reveal}
         onPlace={onPlace}
         noteCallbacks={p.noteCallbacks(tab.path)}
@@ -444,7 +460,7 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
           </span>
         </div>
       )}
-      <CiteModeContext.Provider value={{ mode: p.citeMode, setMode: p.onCiteMode, pinnedOnly: !!tab.rev, hidden: tab.review, onEmbed: () => p.onCite(tab, true) }}>{body}</CiteModeContext.Provider>
+      <CiteModeContext.Provider value={{ mode: p.citeMode, setMode: p.onCiteMode, pinnedOnly: !!tab.rev, hidden: tab.review || isItem, onEmbed: () => p.onCite(tab, true) }}>{body}</CiteModeContext.Provider>
       {strip}
     </div>
   );
@@ -455,6 +471,7 @@ function CompareBar({
   tab,
   terminology,
   versionsKey,
+  versionDate,
   onLeft,
   onRight,
   onSwap,
@@ -463,6 +480,7 @@ function CompareBar({
   tab: DocTab;
   terminology: Terminology;
   versionsKey: number;
+  versionDate(sha: string): string | undefined;
   onLeft(rev: string | undefined): void;
   onRight(rev: string | undefined): void;
   onSwap(): void;
@@ -483,7 +501,7 @@ function CompareBar({
         <span className="compare-side">{side === 'left' ? 'Left' : 'Right'}</span>
         <select aria-label={`Version on the ${side}`} value={value} onChange={(e) => onPick(e.target.value || undefined)}>
           <option value="">{term(terminology, 'latest')}</option>
-          {value && !versions.some((v) => v.sha === value) && <option value={value}>{value.slice(0, 7)}</option>}
+          {value && !versions.some((v) => v.sha === value) && <option value={value}>{!git && versionDate(value) ? longDate(versionDate(value)!) : value.slice(0, 7)}</option>}
           {versions.map((v) => (
             <option key={v.sha} value={v.sha}>{name(v)}</option>
           ))}
@@ -535,13 +553,21 @@ function VersionStrip({
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
   }, [showCites]);
+  // A version of the workspace that didn't change this file shows it as the version before had it.
+  const placeOf = (rev: string): number => {
+    const own = versions.findIndex((v) => v.sha.startsWith(rev));
+    const when = own < 0 && versionDate(rev);
+    return when ? versions.filter((v) => Date.parse(v.date) <= Date.parse(when)).length - 1 : own;
+  };
+  const shownAt = tab.rev ? placeOf(tab.rev) : -1;
+  const comparedAt = tab.compare && tab.compare !== LATEST ? placeOf(tab.compare) : -1;
   if (versions.length === 0 && citations.length === 0) return null;
   const n = versions.length;
   const pos = (i: number) => (n === 0 ? 100 : (i / n) * 100);
   const isCited = (sha: string) => [...(cited ?? [])].some((c) => sha.startsWith(c));
   // When comparing, the strip edits the left side; otherwise it switches the shown version.
   const startCompare = async () => {
-    let current = tab.rev ? versions.findIndex((v) => v.sha.startsWith(tab.rev!)) : versions.length;
+    let current = tab.rev ? shownAt : versions.length;
     // The latest file with no unsaved edits is the same as its last version: start one further back.
     if (!tab.rev && current > 1 && !(await api.fileChangedSince(tab.path, versions[current - 1].sha).catch(() => true))) current--;
     // Nothing older than the oldest version: the other side is the next one (or the latest).
@@ -561,8 +587,8 @@ function VersionStrip({
             className={
               'vdot' +
               (isCited(v.sha) ? ' cited' : '') +
-              (tab.rev && v.sha.startsWith(tab.rev) ? ' current' : '') +
-              (tab.compare && tab.compare !== LATEST && v.sha.startsWith(tab.compare) ? ' compare' : '')
+              (i === shownAt ? ' current' : '') +
+              (i === comparedAt ? ' compare' : '')
             }
             style={{ left: `${pos(i)}%` }}
             title={`${terminology === 'git' ? v.sha.slice(0, 7) + ' · ' : ''}${longDate(v.date)}\n${v.message}${tab.compare ? '\nClick to compare against this version' : ''}`}

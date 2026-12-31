@@ -3,6 +3,9 @@ import { exec } from './gitexec';
 import { createReadStream, promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isCanvas } from '../core/canvas';
+import { isMapItem } from '../core/mapitem';
+import { readNoteId } from '../core/noteid';
 import type { FileChange, Version } from '../shared/api';
 
 export const SNAPSHOT_REF = 'refs/locus/snapshots';
@@ -212,6 +215,48 @@ export async function readBlob(dir: string, path: string, rev: string): Promise<
   return r.stdout;
 }
 
+/**
+ * Reads many files of a version, handing each on as it comes, a batch to a command: starting git
+ * once for every file takes minutes over a few hundred. Names are the ones they had in `rev`; a
+ * file that isn't there is handed on as null.
+ */
+export async function readBlobs(dir: string, rev: string, paths: string[], got: (path: string, data: Buffer | null) => Promise<void>): Promise<void> {
+  const sizes = new Map<string, { id: string; size: number }>();
+  for (const line of (await git(dir, ['ls-tree', '-r', '-l', '-z', rev])).split('\0')) {
+    const m = line.match(/^\d+ blob ([0-9a-f]+)\s+(\d+)\t(.*)$/s);
+    if (m) sizes.set(wp(m[3]), { id: m[1], size: Number(m[2]) });
+  }
+  const batches: string[][] = [];
+  let room = 0;
+  for (const p of paths) {
+    const size = sizes.get(p)?.size;
+    if (size === undefined) {
+      await got(p, null);
+      continue;
+    }
+    // At most 200 files or 64 MB in memory at a time (or one file, if it is larger).
+    if (!batches.length || batches[batches.length - 1].length >= 200 || size > room) {
+      batches.push([]);
+      room = 64 * 1024 * 1024;
+    }
+    batches[batches.length - 1].push(p);
+    room -= size;
+  }
+  for (const batch of batches) {
+    const r = await exec(['cat-file', '--batch'], dir, { encoding: 'buffer', maxBuffer: MAX_BUFFER, stdin: batch.map((p) => sizes.get(p)!.id + '\n').join('') });
+    if (r.exitCode !== 0) throw new GitError(`git cat-file failed: ${r.stderr.toString('utf8').trim()}`);
+    let at = 0;
+    const files: [string, Buffer][] = [];
+    for (const p of batch) {
+      const { size } = sizes.get(p)!;
+      const start = r.stdout.indexOf(10, at) + 1; // "<id> blob <size>", then the bytes and a line break
+      files.push([p, r.stdout.subarray(start, start + size)]);
+      at = start + size + 1;
+    }
+    await Promise.all(files.map(([p, data]) => got(p, data)));
+  }
+}
+
 export async function blobExists(dir: string, path: string, rev: string): Promise<boolean> {
   return (await pathAt(dir, path, rev)) !== null;
 }
@@ -243,7 +288,7 @@ export async function log(dir: string, path?: string): Promise<Version[]> {
   if (!(await head(dir))) return [];
   const refs = ['HEAD'];
   if (await refExists(dir, SNAPSHOT_REF)) refs.push(SNAPSHOT_REF);
-  const args = ['log', '--date-order', '--format=%H%x1f%aI%x1f%s%x1e', ...refs];
+  const args = ['log', '--date-order', '--format=%H%x1f%aI%x1f%s%x1f%P%x1e', ...refs];
   if (path) args.push('--follow', '--', gp(path));
   const out = await git(dir, args);
   return out
@@ -251,8 +296,8 @@ export async function log(dir: string, path?: string): Promise<Version[]> {
     .map((s) => s.trim())
     .filter(Boolean)
     .map((rec) => {
-      const [sha, date, message] = rec.split('\x1f');
-      return { sha, date, message, auto: message.startsWith(AUTO_PREFIX) };
+      const [sha, date, message, parents] = rec.split('\x1f');
+      return { sha, date, message, auto: message.startsWith(AUTO_PREFIX), parent: parents?.split(' ')[0] || undefined };
     });
 }
 
@@ -282,7 +327,48 @@ async function untracked(dir: string): Promise<FileChange[]> {
 /** Changes from a version to the working folder, including new untracked files. */
 export async function changesSince(dir: string, rev: string): Promise<FileChange[]> {
   const out = await git(dir, ['diff', '--name-status', '-M', '-z', rev, '--']);
-  return [...parseNameStatus(out), ...(await untracked(dir))];
+  const changes = parseNameStatus(out);
+  const fresh = await untracked(dir);
+  // A file deleted in one version and made again since is not tracked, so it comes up twice, as
+  // gone and as new: it was there then and is there now.
+  const again = new Set(fresh.map((c) => c.path));
+  const both = new Set(changes.filter((c) => c.kind === 'deleted' && again.has(c.path)).map((c) => c.path));
+  const differ = new Set<string>();
+  for (const p of both) if (await changedSince(dir, p, rev)) differ.add(p);
+  return [
+    ...changes.filter((c) => !both.has(c.path) || differ.has(c.path)).map((c) => (both.has(c.path) ? { path: c.path, kind: 'modified' as const } : c)),
+    ...fresh.filter((c) => !both.has(c.path)),
+  ];
+}
+
+/** Files that can carry a permanent identity: notes, flowcharts and map items. */
+export const carriesId = (path: string) => /\.(md|markdown)$/i.test(path) || isCanvas(path) || isMapItem(path);
+
+/** The identity a note, flowchart or map item carried in a version (or carries now). */
+export async function idIn(dir: string, path: string, rev?: string): Promise<string | undefined> {
+  if (!carriesId(path)) return undefined;
+  return (rev ? readBlob(dir, path, rev) : fs.readFile(join(dir, gp(path)))).then((b) => readNoteId(path, b.toString('utf8')), () => undefined);
+}
+
+/**
+ * Changes from one version to another, or to the files as they are now. Git takes a deleted file
+ * and a new one that look alike for a rename, and map items all look alike: where both carry an
+ * identity, that decides.
+ */
+export async function changesBetween(dir: string, from: string, to?: string): Promise<FileChange[]> {
+  const changes = to ? parseNameStatus(await git(dir, ['diff', '--name-status', '-M', '-z', from, to, '--'])) : await changesSince(dir, from);
+  const out: FileChange[] = [];
+  for (const c of changes) {
+    if (c.kind === 'renamed' && c.from && (carriesId(c.from) || carriesId(c.path))) {
+      const [was, is] = await Promise.all([idIn(dir, c.from, from), idIn(dir, c.path, to)]);
+      if (was !== is || (!was && (isMapItem(c.path) || isCanvas(c.path)))) {
+        out.push({ path: c.from, kind: 'deleted' }, { path: c.path, kind: 'added' });
+        continue;
+      }
+    }
+    out.push(c);
+  }
+  return out;
 }
 
 export async function uncommitted(dir: string): Promise<FileChange[]> {
@@ -347,11 +433,20 @@ export async function ensureVersion(dir: string, path: string, managed: boolean)
   return autoVersion(dir, [path], managed, `${AUTO_PREFIX} (cited ${gp(path)})`);
 }
 
-/** Saves an automatic version of just these files (see ensureVersion for where it goes). */
-export async function autoVersion(dir: string, paths: string[], managed: boolean, message: string): Promise<string | null> {
+/** Saves everything as it is now as an automatic version; the latest version when nothing changed. */
+export async function saveEverything(dir: string, managed: boolean, message: string): Promise<string | null> {
   const current = await head(dir);
-  const files = paths.map(gp);
+  if (current && !(await uncommitted(dir)).length) return current;
+  if (managed) return (await commitAll(dir, message)) ?? current;
+  return autoVersion(dir, null, managed, message);
+}
+
+/** Saves an automatic version of just these files (see ensureVersion for where it goes); null: of everything. */
+export async function autoVersion(dir: string, paths: string[] | null, managed: boolean, message: string): Promise<string | null> {
+  const current = await head(dir);
+  const files = paths && paths.map(gp);
   if (managed) {
+    if (!files) return (await commitAll(dir, message)) ?? current;
     await add(dir, files);
     const staged = await exec(['diff', '--cached', '--quiet', '--', ...files], dir);
     if (staged.exitCode === 0 && current) return current;
@@ -433,6 +528,8 @@ export async function findMoved(dir: string, path: string, at: string, working: 
 
 /** Files a version added, changed, renamed or deleted compared with the version before it. */
 export async function versionChanges(dir: string, sha: string): Promise<FileChange[]> {
+  // Compared with the version it followed; a version that joined two people's changes has two.
+  if (await refExists(dir, `${sha}^1`)) return changesBetween(dir, `${sha}^1`, sha);
   const out = await git(dir, ['-c', 'core.quotepath=off', 'diff-tree', '--no-commit-id', '--name-status', '-r', '-M', '-z', '--root', sha]);
   return parseNameStatus(out);
 }

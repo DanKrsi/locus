@@ -65,6 +65,7 @@ the real file: the right lines, the right page, the right version. [More about C
 
 - **Plain files.** Notes are markdown (`.md`) and flowcharts are JSON Canvas (`.canvas`), so
   they open in other apps too, Obsidian included. Nothing is locked in.
+- **Workspace** window: every file now and in every version, notes, flowcharts and map items included. Compare versions, and restore a file, a folder or everything, with Undo.
 - **Share** a whole workspace, history and all, as one `.locus` file, or sync it through GitHub.
 - **Tour mode** steps through every link in a note with the arrow keys.
 - Light and dark themes.

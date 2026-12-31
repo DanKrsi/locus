@@ -27,7 +27,8 @@ const callApi = (method, ...args) => win.evaluate(([m, a]) => window.api[m](...a
 const log = (msg) => console.log(`${new Date().toISOString().slice(11, 19)} ${msg}`);
 
 try {
-  await win.locator('.header').getByRole('button', { name: 'Share', exact: true }).click();
+  await win.locator('.header').getByRole('button', { name: 'Workspace', exact: true }).click();
+  await win.locator('.workspace-dialog').getByRole('button', { name: 'Share…' }).click();
   await win.getByRole('button', { name: 'Sign in with GitHub' }).click();
   const code = (await win.locator('.device-code').textContent({ timeout: 20000 })).trim();
   await shot('device-code');

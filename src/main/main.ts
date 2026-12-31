@@ -15,7 +15,7 @@ import { claudeStatus, connectClaude, refreshClaude, removeClaude, restartClaude
 import { mapLines } from '../core/remap';
 import { updateLinks } from '../core/upkeep';
 import { addNoteId, newNoteId, readNoteId } from '../core/noteid';
-import { isMapItem, itemLinks, mapTarget, rewriteItem } from '../core/mapitem';
+import { around, isMapItem, itemLinks, mapTarget, rewriteItem } from '../core/mapitem';
 import * as maps from './maps';
 import * as geo from '../core/mapservices';
 import { phonePage } from '../core/phone';
@@ -275,22 +275,6 @@ async function citationsIn(note: string): Promise<Citation[]> {
   }
   citationCache.set(key, { mtime: st.mtimeMs, cites });
   return cites;
-}
-
-/** The heading a line is under and the words on it, as plain text. */
-function around(note: string, lines: string[], line: number): { heading?: string; text?: string } {
-  if (!/\.md$/i.test(note)) return {};
-  const words = (s: string) =>
-    s
-      .replace(/!?\[((?:\\.|[^\]\\])*)\]\((?:<[^>]*>|[^)\s]*)(?:\s+"[^"]*")?\)/g, '$1')
-      .replace(/^\s*(?:[-*+>]|\d+[.)]|#{1,6})\s+(?:\[[ xX]\]\s+)?/, '')
-      .replace(/[*_`~|]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 90);
-  let h = line - 1;
-  while (h >= 0 && !/^#{1,6}\s/.test(lines[h])) h--;
-  return { heading: h >= 0 && h !== line - 1 ? words(lines[h]) : undefined, text: words(lines[line - 1] ?? '') };
 }
 
 async function workspaceNotes(): Promise<string[]> {
@@ -782,13 +766,16 @@ const api: Api = {
   },
   async planExport(notePath, markdown, scope) {
     const w = ws();
-    const plan = await planExport({ root: w.root, notePath, markdown, scope, maps: [] });
+    const plan = await planExport({ root: w.root, notePath, markdown, scope, maps: (await maps.mapItems(mapFiles)).entries });
     return {
       notes: plan.notes.length,
-      files: plan.files.filter((f) => !f.missing).length,
+      files: plan.files.filter((f) => !f.missing && !f.picture && !f.attached).length,
       versions: plan.files.filter((f) => f.rev && !f.missing).length,
       outside: plan.files.filter((f) => f.outside && !f.missing).length,
-      missing: plan.files.filter((f) => f.missing).length,
+      missing: plan.files.filter((f) => f.missing && !f.picture).length,
+      mapItems: plan.items.length,
+      pictures: plan.files.filter((f) => f.picture && !f.missing).length,
+      attached: plan.files.filter((f) => f.attached && !f.missing).length,
       bytes: plan.bytes,
       tooBig: plan.tooBig,
       notePaths: plan.notes.map((n) => n.path),

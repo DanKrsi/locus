@@ -26,7 +26,7 @@ export function Picture({ path, className }: { path: string; className?: string 
     let made: string | null = null;
     let off = false;
     setMissing(false);
-    loadBytes({ path })
+    (bridge.reading ? Promise.resolve(bridge.reading.picture(path) ?? Promise.reject(new Error('left out'))) : loadBytes({ path }))
       .then((b) => {
         if (off) return;
         made = URL.createObjectURL(new Blob([b as BlobPart], { type: mimeFor(path.split('.').pop()!.toLowerCase()) }));
@@ -38,7 +38,7 @@ export function Picture({ path, className }: { path: string; className?: string 
       if (made) URL.revokeObjectURL(made);
     };
   }, [path]);
-  if (missing) return <span className={'map-nopic ' + (className ?? '')} title={path}>{basename(path)} isn't there any more</span>;
+  if (missing) return <span className={'map-nopic ' + (className ?? '')} title={path}>{basename(path)} {bridge.reading ? "isn't in this folder" : "isn't there any more"}</span>;
   return url ? <img className={className} src={url} alt={basename(path)} /> : <span className={'map-nopic ' + (className ?? '')} />;
 }
 
@@ -49,7 +49,7 @@ export function CitedIn({ state, entry }: { state: MapState; entry: MapEntry }) 
   return (
     <div className="map-cited">
       {cited.map(({ cite, through }, i) => (
-        <button key={i} title={`Go to line ${cite.line} of ${cite.note.slice(1)}`} onClick={() => bridge.openCitation(cite)}>
+        <button key={i} title={bridge.reading ? 'Go to where it is cited' : `Go to line ${cite.line} of ${cite.note.slice(1)}`} onClick={() => bridge.openCitation(cite)}>
           <span>
             <b>{basename(cite.note).replace(/\.(md|canvas|mapitem)$/i, '')}</b>
             {cite.heading && <> · {cite.heading}</>}

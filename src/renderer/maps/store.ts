@@ -438,6 +438,12 @@ export interface MapBridge {
   /** Asks for a file of the workspace; null when none was chosen. */
   pickFile(accept: (path: string) => boolean): Promise<string | null>;
   toast(text: string): void;
+  /** Set in an exported folder: the map is only looked at, and its pictures and notes come from the folder. */
+  reading?: {
+    picture(path: string): Uint8Array | null;
+    /** An item's notes as HTML, by its path. */
+    notes: Record<string, string>;
+  };
 }
 const nothing = () => undefined;
 export const bridge: MapBridge = {

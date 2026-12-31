@@ -8,8 +8,8 @@ import { isCanvas } from '../core/canvas';
 import { extractLinks } from '../core/mdlinks';
 import { renderMarkdown, escapeHtml } from '../core/render';
 import { splitNoteId } from '../core/noteid';
-import { mapTarget, type MapEntry } from '../core/mapitem';
-import { mapHref } from './export';
+import { around, isLabels, isMapItem, mapTarget, targetItems, type MapEntry } from '../core/mapitem';
+import type { Citation } from '../shared/api';
 import * as git from './git';
 
 /** How much the whole export may come to, and how many notes it may carry. */
@@ -23,6 +23,10 @@ export interface PlanFile {
   revLabel?: string;
   outside: boolean;
   size: number;
+  /** A picture of something on the map: shown on its card, with no plain copy of its own. */
+  picture?: boolean;
+  /** Attached to something on the map. */
+  attached?: boolean;
   /** Set when the file could not be read: the viewer says so instead of opening it. */
   missing?: boolean;
 }
@@ -42,8 +46,8 @@ export interface ExportPlan {
   /** Everything the folder will hold, in bytes. */
   bytes: number;
   tooBig: boolean;
-  /** What is on the map: links to those go to Google Maps. */
-  maps: MapEntry[];
+  /** What the map in the folder holds: what the notes point at. */
+  items: MapEntry[];
 }
 
 const key = (path: string, rev?: string) => (rev ? `${path}@${rev}` : path);
@@ -72,10 +76,73 @@ export async function planExport(ctx: PlanContext): Promise<ExportPlan> {
   const files = new Map<string, PlanFile>();
   const seenNotes = new Set<string>();
   const queue: { path: string; markdown?: string }[] = [{ path: ctx.notePath, markdown: ctx.markdown }];
+  const items = new Set<MapEntry>();
+  const linkedLabels = new Set<string>();
+  const itemQueue: MapEntry[] = [];
   const dates = new Map<string, string | undefined>();
 
-  while (queue.length && notes.length < LIMITS.notes) {
-    const next = queue.shift()!;
+  const addFile = async (path: string, more: Pick<PlanFile, 'rev' | 'picture' | 'attached'> & { outside?: boolean } = {}) => {
+    const { rev, outside = false } = more;
+    const had = files.get(key(path, rev));
+    if (had) {
+      if (!more.picture) had.picture = undefined;
+      return;
+    }
+    let size = 0;
+    let missing = false;
+    try {
+      size = rev ? (await readWorkspaceFile(ctx.root, path, rev)).length : (await fs.stat(outside ? path : join(ctx.root, path.slice(1)))).size;
+    } catch {
+      missing = true;
+    }
+    if (rev && !dates.has(rev)) {
+      const v = await git.log(ctx.root).catch(() => []);
+      for (const one of v) dates.set(one.sha.slice(0, 10), one.date);
+    }
+    files.set(key(path, rev), { path, ...more, revLabel: rev ? revLabel(dates.get(rev), rev) : undefined, outside, size, missing });
+  };
+
+  /** Everything the links of a note, or of a map item's own notes, need in the folder. */
+  const follow = async (body: string, from: string) => {
+    for (const link of extractLinks(body)) {
+      const ref = parseDestination(link.dest);
+      if (!ref || ref.pathKind === 'web' || !ref.path) continue;
+      const onMap = mapTarget(ref, from);
+      if (onMap) {
+        if (isLabels(onMap)) onMap.labels.forEach((l) => linkedLabels.add(l));
+        itemQueue.push(...targetItems(ctx.maps, onMap));
+        continue;
+      }
+      const outside = ref.pathKind === 'external';
+      const path = outside ? ref.path : resolvePath(ref, from);
+      // Another note is read as it is now, and brings its own links with it.
+      if (!outside && !ref.rev && fileKind(path) === 'markdown') {
+        if (!seenNotes.has(path)) queue.push({ path });
+        continue;
+      }
+      // A picture shown in the note is already inside the page. A view of a page, slide or cells
+      // goes out as a link to the file, so the file goes with it.
+      if (link.image && !isEmbed(ref, true)) continue;
+      await addFile(path, { rev: ref.rev, outside });
+    }
+  };
+
+  while ((queue.length && notes.length < LIMITS.notes) || itemQueue.length) {
+    const next = notes.length < LIMITS.notes ? queue.shift() : undefined;
+    if (!next) {
+      const e = itemQueue.shift();
+      if (!e || items.has(e)) continue;
+      items.add(e);
+      for (const p of e.item.pictures) await addFile(p, { picture: true });
+      for (const p of e.item.files) {
+        if (fileKind(p) !== 'markdown') await addFile(p, { attached: true });
+        else if (!seenNotes.has(p)) queue.push({ path: p });
+      }
+      // A route is drawn through its stops, so they come along.
+      for (const s of e.item.stops ?? []) if (s.item) itemQueue.push(...ctx.maps.filter((x) => x.id === s.item));
+      await follow(e.item.notes, e.path);
+      continue;
+    }
     if (seenNotes.has(next.path)) continue;
     seenNotes.add(next.path);
     let md = next.markdown;
@@ -85,72 +152,45 @@ export async function planExport(ctx: PlanContext): Promise<ExportPlan> {
     }
     const body = splitNoteId(md).body;
     notes.push({ path: next.path, title: stem(next.path), markdown: body });
-
-    for (const link of extractLinks(body)) {
-      const ref = parseDestination(link.dest);
-      if (!ref || ref.pathKind === 'web' || !ref.path) continue;
-      if (mapTarget(ref, next.path)) continue;
-      const outside = ref.pathKind === 'external';
-      const path = outside ? ref.path : resolvePath(ref, next.path);
-      // Another note is read as it is now, and brings its own links with it.
-      if (!outside && !ref.rev && fileKind(path) === 'markdown') {
-        if (!seenNotes.has(path)) queue.push({ path });
-        continue;
-      }
-      // A picture shown in the note is already inside the page. A view of a page, slide or cells
-      // goes out as a link to the file, so the file goes with it.
-      if (link.image && !isEmbed(ref, true)) continue;
-      const k = key(path, ref.rev);
-      if (files.has(k)) continue;
-      let size = 0;
-      let missing = false;
-      try {
-        const bytes = outside ? await fs.readFile(path) : await readWorkspaceFile(ctx.root, path, ref.rev);
-        size = bytes.length;
-      } catch {
-        missing = true;
-      }
-      if (ref.rev && !dates.has(ref.rev)) {
-        const v = await git.log(ctx.root).catch(() => []);
-        for (const one of v) dates.set(one.sha.slice(0, 10), one.date);
-      }
-      files.set(k, { path, rev: ref.rev, revLabel: ref.rev ? revLabel(dates.get(ref.rev), ref.rev) : undefined, outside, size, missing });
-    }
+    await follow(body, next.path);
   }
 
-  let bytes = [...files.values()].reduce((n, f) => n + f.size, 0);
+  // Labels no note here links to mean nothing to the reader, and would name those notes to them.
+  const forReader = (e: MapEntry): MapEntry => ({ ...e, item: { ...e.item, labels: e.item.labels.filter((l) => linkedLabels.has(l)) } });
+
+  // Map pictures are only carried once, for the viewer; the rest has a plain copy too.
+  let bytes = [...files.values()].reduce((n, f) => n + f.size * (ctx.scope === 'linked' && !f.picture ? 2 : 1), 0);
   if (ctx.scope === 'workspace') {
     for (const p of await git.listWorking(ctx.root).catch(() => [])) {
       if (p.startsWith('/.locus/')) continue;
       bytes += await fs.stat(join(ctx.root, p.slice(1))).then((s) => s.size, () => 0);
     }
-  } else {
-    // The plain copies are a second copy of the same files.
-    bytes *= 2;
   }
-  return { main: ctx.notePath, notes, files: [...files.values()], scope: ctx.scope, bytes, tooBig: bytes > LIMITS.bytes, maps: ctx.maps };
+  return { main: ctx.notePath, notes, files: [...files.values()], scope: ctx.scope, bytes, tooBig: bytes > LIMITS.bytes, items: ctx.maps.filter((e) => items.has(e)).map(forReader) };
 }
 
 /** The note as the viewer shows it: links carry what they point at, pictures travel inside. */
-function noteHtml(note: PlanNote, plan: ExportPlan, images: Map<string, string>, embeds: Record<string, string> = {}): string {
+function noteHtml(note: PlanNote, plan: ExportPlan, images: Map<string, string>, embeds: Record<string, string> = {}, headings = ''): string {
   const has = new Set(plan.files.filter((f) => !f.missing).map((f) => key(f.path, f.rev)));
   const noteSet = new Set(plan.notes.map((n) => n.path));
   return renderMarkdown(note.markdown, {
-    headingId: slugify,
+    headingId: (t) => headings + slugify(t),
     img: (dest) => images.get(dest) ?? null,
     embed: (dest) => (Object.prototype.hasOwnProperty.call(embeds, dest) ? embeds[dest] : null),
     href: (dest) => {
       const ref = parseDestination(dest);
       if (!ref) return null;
       if (ref.pathKind === 'web') return dest;
-      if (!ref.path) return ref.loc.heading ? `#${ref.loc.heading}` : null;
+      if (!ref.path) return ref.loc.heading ? `#${headings}${ref.loc.heading}` : null;
       const map = mapTarget(ref, note.path);
-      return map ? mapHref(plan.maps, map) : '#';
+      // Something no longer on the map is just its words.
+      return map && !targetItems(plan.items, map).length ? null : '#';
     },
     linkAttrs: (dest) => {
       const ref = parseDestination(dest);
       if (!ref || ref.pathKind === 'web' || !ref.path) return '';
-      if (mapTarget(ref, note.path)) return 'target="_blank" rel="noopener"';
+      const map = mapTarget(ref, note.path);
+      if (map) return `data-map="${escapeHtml(JSON.stringify(map))}" data-dest="${escapeHtml(dest)}" title="${isLabels(map) ? 'Show these on the map' : 'Show it on the map'}"`;
       const path = ref.pathKind === 'external' ? ref.path : resolvePath(ref, note.path);
       const isNote = !ref.rev && noteSet.has(path);
       const loc: Location = ref.loc;
@@ -189,6 +229,19 @@ async function imagesOf(note: PlanNote, root: string): Promise<Map<string, strin
     }
   }
   return out;
+}
+
+/** Every link to the map in the notes carried, so a card can say where its item is cited. */
+function mapCitations(plan: ExportPlan): Citation[] {
+  const sources = [...plan.notes, ...plan.items.map((e) => ({ path: e.path, markdown: e.item.notes }))];
+  return sources.flatMap(({ path, markdown }) => {
+    const lines = markdown.split(/\r?\n/);
+    return extractLinks(markdown).flatMap((l) => {
+      const ref = parseDestination(l.dest);
+      if (!ref || !mapTarget(ref, path)) return [];
+      return [{ note: path, line: l.line, label: l.label, path: resolvePath(ref, path), dest: l.dest, ...around(path, lines, l.line) }];
+    });
+  });
 }
 
 const VIEWER_DIR = 'Locus viewer';
@@ -249,11 +302,18 @@ export async function writeExport(
   for (const note of plan.notes) {
     notes[note.path] = { path: note.path, title: note.title, html: noteHtml(note, plan, await imagesOf(note, ctx.root), embeds[note.path]) };
   }
+  const itemNotes: Record<string, string> = {};
+  for (const [i, { path, item }] of plan.items.entries()) {
+    if (!item.notes.trim()) continue;
+    const note = { path, title: item.name, markdown: item.notes };
+    itemNotes[path] = noteHtml(note, plan, await imagesOf(note, ctx.root), {}, `item-${i + 1}-`);
+  }
   const data = {
     workspace: workspaceName,
     main: plan.main,
     exported: new Date().toISOString(),
     notes,
+    map: plan.items.length ? { entries: plan.items, citations: mapCitations(plan), notes: itemNotes } : undefined,
     files: Object.fromEntries(plan.files.map((f) => [key(f.path, f.rev), { path: f.path, rev: f.rev, revLabel: f.revLabel, copy: f.missing ? undefined : copyName(f) }])),
   };
   await fs.writeFile(join(viewerDir, 'export.js'), `window.LOCUS_EXPORT=${JSON.stringify(data)};\n`, 'utf8');
@@ -282,7 +342,7 @@ ${scripts}
   if (plan.scope === 'workspace') {
     const folder = join(dest, workspaceName.replace(/[<>:"/\\|?*]/g, '') || 'Workspace');
     for (const p of await git.listWorking(ctx.root).catch(() => [])) {
-      if (p.startsWith('/.locus/') || /\.(md|canvas)$/i.test(p)) continue;
+      if (p.startsWith('/.locus/') || /\.(md|canvas|mapitem)$/i.test(p)) continue;
       const to = join(folder, p.slice(1));
       await fs.mkdir(dirname(to), { recursive: true });
       await fs.copyFile(join(ctx.root, p.slice(1)), to).then(() => copied++, () => failed.push(p));
@@ -303,7 +363,7 @@ ${scripts}
     const folder = join(dest, 'Original files');
     await fs.mkdir(folder, { recursive: true });
     for (const f of plan.files) {
-      if (f.missing || isCanvas(f.path)) continue;
+      if (f.missing || f.picture || isCanvas(f.path) || isMapItem(f.path)) continue;
       const to = join(folder, copyName(f));
       try {
         await fs.writeFile(to, f.outside ? await fs.readFile(f.path) : await readWorkspaceFile(ctx.root, f.path, f.rev));

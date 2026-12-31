@@ -168,11 +168,10 @@ try {
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ executablePath: process.env.LOCUS_CHROME ?? join(process.env.LOCALAPPDATA ?? '', 'ms-playwright/chromium-1208/chrome-win64/chrome.exe') });
   const ctx = await browser.newContext();
-  await ctx.route('https://www.google.com/**', (r) => r.fulfill({ body: 'maps' }));
   const pg = await ctx.newPage();
   await pg.goto('file:///' + join(dest, page).replace(/\\/g, '/'));
-  const [popup] = await Promise.all([ctx.waitForEvent('page', { timeout: 8000 }), pg.locator('.note a', { hasText: 'Hotel' }).click()]);
-  check(/^https:\/\/www\.google\.com\/maps\/search/.test(popup.url()), 'in the exported folder a place opens Google Maps', popup.url());
+  await pg.locator('.note a', { hasText: 'Hotel' }).click();
+  check(await until(() => pg.locator('.map-pin', { hasText: 'Hotel' }).count()), 'in the exported folder a place opens on the map (test-export-map has the rest)');
   await browser.close();
 
   // ---------- Deleting ----------

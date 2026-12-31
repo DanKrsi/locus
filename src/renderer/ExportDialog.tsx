@@ -41,7 +41,7 @@ export function ExportDialog({ notePath, markdown, onExport, onClose }: Props) {
         <div className="dialog-body" style={{ display: 'grid', gap: 14 }}>
           <div className="muted">
             They get a folder with one page to double-click. It opens in any recent browser, shows this note, and every link
-            opens what it points at, at the exact spot. Nothing to install.
+            opens what it points at, at the exact spot: in a document, or on the map. Nothing to install.
           </div>
           <div>
             <div style={{ fontWeight: 600, marginBottom: 6 }}>The folder should also hold, as plain files:</div>
@@ -65,6 +65,15 @@ export function ExportDialog({ notePath, markdown, onExport, onClose }: Props) {
                   {summary.versions ? `, ${summary.versions} of them an older version` : ''}
                   {summary.outside ? `, ${summary.outside} from outside the workspace` : ''}
                 </li>
+                {summary.mapItems > 0 && (
+                  <li>
+                    The map, with {count(summary.mapItems, 'place, area or route', 'places, areas and routes')}
+                    {summary.notes > 1 ? ' these notes point at' : ' this note points at'}
+                    {summary.pictures ? `, ${count(summary.pictures, 'picture')}` : ''}
+                    {summary.attached ? ` and ${count(summary.attached, 'file')} attached to them` : ''}.
+                    <span className="muted"> Its streets need an internet connection; the rest doesn't.</span>
+                  </li>
+                )}
                 {summary.missing > 0 && (
                   <li className="warn">
                     <Icon name="x" size={12} /> {count(summary.missing, 'link')} whose file can't be found: it will say so instead of opening

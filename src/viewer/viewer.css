@@ -31,3 +31,12 @@
 .viewer-app .header .ws-name {
   font-weight: 600;
 }
+/* The words on a map card: a note in small. */
+.map-words { font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.map-words > :first-child { margin-top: 0; }
+.map-words > :last-child { margin-bottom: 0; }
+.map-words p, .map-words ul, .map-words ol { margin: 0.45em 0; }
+.map-words h1, .map-words h2, .map-words h3 { font-size: 1.1em; margin: 0.8em 0 0.3em; }
+.map-words a { cursor: pointer; }
+/* The link a card was asked to show. */
+.viewer-app .note a.found { background: var(--highlight-soft); box-shadow: 0 0 0 3px var(--highlight-soft); border-radius: 3px; }

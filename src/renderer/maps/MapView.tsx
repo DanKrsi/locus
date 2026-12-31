@@ -77,6 +77,7 @@ export default function MapView({ visible }: { visible: boolean }) {
       cardRef.current(hit ? { id: String(hit.properties.id), at } : null);
     });
     map.on('contextmenu', (e) => {
+      if (bridge.reading) return;
       cardRef.current(null);
       setMenu([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]);
     });
@@ -135,7 +136,7 @@ export default function MapView({ visible }: { visible: boolean }) {
           const mine = entryOf(e.id);
           if (!mine) return;
           if (now.placing?.kind === 'stop') return void addStop(now.placing.id, { entry: mine });
-          if (ev.ctrlKey || ev.shiftKey || ev.metaKey) {
+          if (!bridge.reading && (ev.ctrlKey || ev.shiftKey || ev.metaKey)) {
             cardRef.current(null);
             return setMap({ selected: now.selected.includes(e.id) ? now.selected.filter((x) => x !== e.id) : [...now.selected, e.id] });
           }
@@ -275,7 +276,7 @@ export default function MapView({ visible }: { visible: boolean }) {
     <>
       <div className="toolbar map-bar">
         <SearchBox map={mapRef} />
-        <button className="cite" title="Put a link to what is shown into your note" onClick={citeThis}><Icon name="quote" /> Cite this</button>
+        {!bridge.reading && <button className="cite" title="Put a link to what is shown into your note" onClick={citeThis}><Icon name="quote" /> Cite this</button>}
       </div>
       {s.placing && (
         <div className="map-hint">
@@ -293,7 +294,7 @@ export default function MapView({ visible }: { visible: boolean }) {
           <div className="notice-body">
             <div>{failed === 'map' ? "The map couldn't be loaded." : "Some of the map couldn't be loaded."}</div>
             <div className="notice-help">
-              Its streets and names come from the internet (OpenFreeMap), so it needs a connection. Your places, areas and routes are files in this workspace and nothing is lost.
+              Its streets and names come from the internet (OpenFreeMap), so it needs a connection. {bridge.reading ? 'The places, areas and routes are in this folder, so they still work.' : 'Your places, areas and routes are files in this workspace and nothing is lost.'}
             </div>
           </div>
           <button
@@ -353,22 +354,22 @@ export default function MapView({ visible }: { visible: boolean }) {
               <div className="lab">Show</div>
               <div className="seg">
                 {SCOPES.map(([k, t]) => (
-                  <button key={k} className={s.scope === k ? 'on' : ''} aria-pressed={s.scope === k} onClick={() => setView({ scope: k })}>{t}</button>
+                  <button key={k} className={s.scope === k ? 'on' : ''} aria-pressed={s.scope === k} onClick={() => setView({ scope: k })}>{bridge.reading && k === 'all' ? 'Everything' : t}</button>
                 ))}
               </div>
               <div className="muted small">
-                {s.scope === 'this' ? (chosen ? 'What the link you followed points at.' : s.labels.length ? 'What has the labels chosen below.' : 'Nothing is picked, so everything shows.') : s.scope === 'note' ? 'Also everything the note on the left cites, fainter.' : 'Also everything in the workspace, fainter.'}
+                {s.scope === 'this' ? (chosen ? 'What the link you followed points at.' : s.labels.length ? 'What has the labels chosen below.' : 'Nothing is picked, so everything shows.') : s.scope === 'note' ? 'Also everything the note on the left cites, fainter.' : `Also everything ${bridge.reading ? 'else on this map' : 'in the workspace'}, fainter.`}
               </div>
               <div className="lab">{offered.more.length > 0 ? 'Labels in this note' : 'Labels'}</div>
               <div className="chips">
                 {[...offered.labels, ...(moreLabels ? offered.more : [])].map((l) => (
                   <button key={l} className={'chip' + (s.labels.includes(l) ? ' on' : '')} aria-pressed={s.labels.includes(l)} onClick={() => setView({ labels: s.labels.includes(l) ? s.labels.filter((x) => x !== l) : [...s.labels, l], target: null })}>{l}</button>
                 ))}
-                {!offered.labels.length && <span className="muted small">{allLabels(s.entries).length ? 'Nothing this note cites has a label. Workspace shows them all.' : 'No labels yet. Add them to an item under Edit.'}</span>}
+                {!offered.labels.length && <span className="muted small">{allLabels(s.entries).length ? `Nothing this note cites has a label. ${bridge.reading ? 'Everything' : 'Workspace'} shows them all.` : bridge.reading ? 'Nothing here has a label.' : 'No labels yet. Add them to an item under Edit.'}</span>}
               </div>
               {offered.more.length > 0 && (
-                <button className="small" style={{ justifySelf: 'start' }} aria-expanded={moreLabels} title={s.scope === 'this' ? "Labels from the rest of the workspace" : "Labels this note doesn't link to, on places it does"} onClick={() => setMoreLabels(!moreLabels)}>
-                  {moreLabels ? 'Show only this note’s labels' : `${offered.more.length} more ${s.scope === 'this' ? 'in the workspace' : 'on these places'}`}
+                <button className="small" style={{ justifySelf: 'start' }} aria-expanded={moreLabels} title={s.scope === 'this' ? `Labels from the rest of the ${bridge.reading ? 'map' : 'workspace'}` : "Labels this note doesn't link to, on places it does"} onClick={() => setMoreLabels(!moreLabels)}>
+                  {moreLabels ? 'Show only this note’s labels' : `${offered.more.length} more ${s.scope === 'this' ? (bridge.reading ? 'on the map' : 'in the workspace') : 'on these places'}`}
                 </button>
               )}
               {s.labels.length > 1 && (
@@ -379,9 +380,9 @@ export default function MapView({ visible }: { visible: boolean }) {
               )}
               {s.labels.length > 0 && (
                 <div className="row-buttons">
-                  <button className="cite" disabled={!withLabels.length} onClick={() => bridge.cite({ labels: s.labels, mode: s.mode })}>
+                  {!bridge.reading && <button className="cite" disabled={!withLabels.length} onClick={() => bridge.cite({ labels: s.labels, mode: s.mode })}>
                     <Icon name="quote" /> {withLabels.length === 1 ? 'Cite this 1 item' : `Cite these ${withLabels.length} items`}
-                  </button>
+                  </button>}
                   <button onClick={() => setView({ labels: [] })}>Clear</button>
                 </div>
               )}
@@ -434,7 +435,7 @@ export default function MapView({ visible }: { visible: boolean }) {
   );
 }
 
-const viewName = (scope: Scope, chosen: boolean) => (scope === 'this' ? (chosen ? 'Only this' : 'Everything') : scope === 'note' ? 'This note' : 'Whole workspace');
+const viewName = (scope: Scope, chosen: boolean) => (scope === 'this' ? (chosen ? 'Only this' : 'Everything') : scope === 'note' ? 'This note' : bridge.reading ? 'Everything' : 'Whole workspace');
 
 const anchor = (entries: MapEntry[], e: MapEntry): LngLat => {
   if (e.item.at) return e.item.at;
@@ -638,7 +639,7 @@ function ItemCard({ entry, sized, onPicture, onClose }: { entry: MapEntry; sized
       <h3>{item.name}</h3>
       {facts && <div className="muted small">{facts}</div>}
       {item.pictures.length > 0 && <div className="map-card-pics">{item.pictures.slice(0, sized ? undefined : 6).map((p) => <button key={p} title="Click to enlarge" aria-label={`Enlarge ${p.split('/').pop()}`} onClick={() => onPicture(p)}><Picture path={p} /></button>)}</div>}
-      {words && <p>{words}</p>}
+      {bridge.reading ? bridge.reading.notes[entry.path] && <div className="map-words" dangerouslySetInnerHTML={{ __html: bridge.reading.notes[entry.path] }} /> : words && <p>{words}</p>}
       {item.labels.length > 0 && (
         <div className="chips">
           {item.labels.map((l) => (
@@ -652,8 +653,8 @@ function ItemCard({ entry, sized, onPicture, onClose }: { entry: MapEntry; sized
       <div className="lab">Cited in</div>
       <CitedIn state={s} entry={entry} />
       <div className="row-buttons">
-        <button className="cite" onClick={() => bridge.cite(targetOf(entry))}><Icon name="quote" size={14} /> Cite in note</button>
-        <button className="outline" onClick={() => editItem(entry.id)}><Icon name="edit" size={14} /> Edit</button>
+        {!bridge.reading && <button className="cite" onClick={() => bridge.cite(targetOf(entry))}><Icon name="quote" size={14} /> Cite in note</button>}
+        {!bridge.reading && <button className="outline" onClick={() => editItem(entry.id)}><Icon name="edit" size={14} /> Edit</button>}
         {url && <button className="outline" title="Open it in Google Maps, in your browser" onClick={() => window.open(url, '_blank')}><Icon name="external" size={14} /> Google Maps</button>}
       </div>
     </div>
@@ -718,8 +719,10 @@ function SearchBox({ map }: { map: React.RefObject<maplibregl.Map | null> }) {
   const search = async () => {
     const text = q.trim();
     if (!text) return;
-    const mine = s.entries.filter((e) => e.item.name.toLowerCase().includes(text.toLowerCase())).slice(0, 6);
+    const mine = s.entries.filter((e) => e.item.name.toLowerCase().includes(text.toLowerCase())).slice(0, bridge.reading ? 50 : 6);
     const n = ++turn.current;
+    // In an exported folder, the search is for what is on its map.
+    if (bridge.reading) return setFound({ mine, web: [] });
     setFound({ mine, web: null });
     const near = map.current && map.current.getZoom() > 4 ? (map.current.getCenter().toArray() as LngLat) : undefined;
     const web = await api.mapSearch(text, near).catch(() => null);
@@ -781,7 +784,7 @@ function SearchBox({ map }: { map: React.RefObject<maplibregl.Map | null> }) {
         type="text"
         value={q}
         aria-label="Search for a place"
-        placeholder={forArea ? 'Search for a region to use its border, then press Enter' : 'Search for a place, then press Enter'}
+        placeholder={bridge.reading ? 'Find something on this map, then press Enter' : forArea ? 'Search for a region to use its border, then press Enter' : 'Search for a place, then press Enter'}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') void search();
@@ -791,7 +794,7 @@ function SearchBox({ map }: { map: React.RefObject<maplibregl.Map | null> }) {
       {found && (
         <div className="popover map-results">
           {found.mine.map((e) => (
-            <button key={e.id} className="menu-item" onClick={() => chooseMine(e)}><Badge item={e.item} /> {e.item.name}<span className="sub">yours</span></button>
+            <button key={e.id} className="menu-item" onClick={() => chooseMine(e)}><Badge item={e.item} /> {e.item.name}{!bridge.reading && <span className="sub">yours</span>}</button>
           ))}
           {found.web?.map((p, i) => (
             <div key={i} className="map-result">
@@ -806,7 +809,7 @@ function SearchBox({ map }: { map: React.RefObject<maplibregl.Map | null> }) {
           ))}
           {!found.web && <div className="muted map-result-note">Searching OpenStreetMap…</div>}
           {found.failed && <div className="muted map-result-note">Places couldn't be searched. Check your internet connection, then press Enter again.</div>}
-          {found.web && !found.failed && !found.web.length && !found.mine.length && <div className="muted map-result-note">No places found. Try a shorter name, or add the city.</div>}
+          {found.web && !found.failed && !found.web.length && !found.mine.length && <div className="muted map-result-note">{bridge.reading ? 'Nothing on this map has that name.' : 'No places found. Try a shorter name, or add the city.'}</div>}
         </div>
       )}
     </div>

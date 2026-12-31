@@ -756,7 +756,8 @@ one HTML page with the note, then a card for everything it cites on the map in d
 shrunken pictures, stops and times, and **Open in Google Maps**. It reads without a connection.
 Attached files are named, not included.
 
-In the other exports a link to a place, area or route opens Google Maps, and a label is plain text.
+In a web page or a PDF a link to a place, area or route opens Google Maps, and a label is plain
+text. The folder for someone without Locus (§7.2) has the map itself.
 
 ### 7.2 For someone without Locus
 
@@ -764,17 +765,19 @@ A folder they can open with no install and no server. The dialog first asks **wh
 should also carry as plain files**: *only the files this note links to* (one folder, one pile) or
 *the whole workspace* (folders kept, as a code tour needs). It then says exactly what goes in:
 how many notes, how many files, how many of those an older version, how many from outside the
-workspace, and any link whose file can't be found; and roughly how big it will be. Nothing is
+workspace, what is on its map (with how many pictures and attached files), and any link whose file
+can't be found; and roughly how big it will be. Nothing is
 written until a folder is chosen.
 
 **What the folder holds**, named `<note> (Locus)`:
 
 - **`START HERE - <note>.html`**, the one thing to double-click.
-- **`Locus viewer/`**: the viewer (about 6 MB) and every cited file as a script the page loads.
+- **`Locus viewer/`**: the viewer (about 7 MB) and every cited file as a script the page loads.
   A page opened from a disk cannot read its neighbours, so each file travels as a script instead.
 - **Plain copies** in their original formats: `Original files/` (one pile, with an older version
   named like `client (version Mar 3, 2026).py`), or the workspace with its folders kept plus an
-  `Outside the workspace/` folder. Notes and flowcharts are left out of the plain copies.
+  `Outside the workspace/` folder. Notes, flowcharts and map items are left out of the plain copies, and so are the
+  map's pictures when only the linked files go.
 
 **What the viewer does**: the note on the left, formatted as in Locus, with the notes it links to
 in their own tabs; clicking a link opens what it cites on the right in the app's own viewers, at
@@ -782,6 +785,15 @@ the exact place (PDF page and area, code lines, spreadsheet range, slide, pictur
 recording). Tabs carry a date badge for a cited older version. Nothing can be edited, cited or
 compared, and there is no version strip. A file the viewer can't draw (a flowchart, a Word
 document) offers **Save a copy**. A link whose file was left out says so instead of opening.
+
+**The map** is the app's own, for looking only: pins, areas, routes with their arrowheads, the card
+(pictures that enlarge, notes with working links, labels, attached files, *Cited in*, Google Maps),
+the *Show* menu with its labels, and the eye that hides everything. A map or label link in a note
+moves it, and **Map** in the header opens it. Its search finds what is on it. It carries what the
+notes point at: items linked directly or by label, what those items' own notes link to, and the
+stops of routes. Only the labels they link to go along. That is so with the whole
+workspace chosen too: the choice is about the plain files.
+The streets come from OpenFreeMap; without a connection everything else still shows, and it says so.
 
 **Limits**: at most 400 notes and 1.5 GB per export. Only the versions links cite are included,
 not the whole history. The viewer is tested in Chrome and Edge.

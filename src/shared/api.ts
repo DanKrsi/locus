@@ -67,6 +67,10 @@ export interface ExportSummary {
   outside: number;
   /** Links whose file could not be found. */
   missing: number;
+  /** Places, areas and routes on the map in the folder, with their pictures and attached files. */
+  mapItems: number;
+  pictures: number;
+  attached: number;
   bytes: number;
   tooBig: boolean;
   /** The notes it carries, so the app can draw the views each one shows. */

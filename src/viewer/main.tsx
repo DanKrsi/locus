@@ -6,8 +6,9 @@ import workerSource from 'pdfjs-dist/build/pdf.worker.min.mjs?raw';
 import { pdfjs } from '../renderer/viewers/pdf';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import '../renderer/styles.css';
+import '../renderer/maps/maps.css';
 import './viewer.css';
-import { Viewer } from './Viewer';
+import { readMap, Viewer } from './Viewer';
 import { NOTE_CSS } from '../core/page';
 
 try {
@@ -21,4 +22,5 @@ const style = document.createElement('style');
 style.textContent = NOTE_CSS;
 document.head.append(style);
 
+readMap();
 createRoot(document.getElementById('root')!).render(<Viewer />);

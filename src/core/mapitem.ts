@@ -450,3 +450,19 @@ export function googleMapsUrl(entries: MapEntry[], item: MapItem): string | null
   if (modes.has('flight')) q.delete('travelmode');
   return `${base}/dir/?${q}`;
 }
+
+/** The heading a line is under and the words on it, as plain text. */
+export function around(note: string, lines: string[], line: number): { heading?: string; text?: string } {
+  if (!/\.md$/i.test(note)) return {};
+  const words = (s: string) =>
+    s
+      .replace(/!?\[((?:\\.|[^\]\\])*)\]\((?:<[^>]*>|[^)\s]*)(?:\s+"[^"]*")?\)/g, '$1')
+      .replace(/^\s*(?:[-*+>]|\d+[.)]|#{1,6})\s+(?:\[[ xX]\]\s+)?/, '')
+      .replace(/[*_`~|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 90);
+  let h = line - 1;
+  while (h >= 0 && !/^#{1,6}\s/.test(lines[h])) h--;
+  return { heading: h >= 0 && h !== line - 1 ? words(lines[h]) : undefined, text: words(lines[line - 1] ?? '') };
+}

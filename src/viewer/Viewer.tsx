@@ -12,6 +12,10 @@ import { WordViewer } from '../renderer/viewers/WordViewer';
 import { Icon, kindIcon, Logo } from '../renderer/icons';
 import { ZoomControl } from '../renderer/zoom';
 import type { RevealRequest, ViewerHandle } from '../renderer/viewers/types';
+import MapView from '../renderer/maps/MapView';
+import { bridge, MAP_TAB, setMap, showTarget } from '../renderer/maps/store';
+import { isLabels, isMapItem, itemPoints, targetItems, type MapEntry, type MapTarget } from '../core/mapitem';
+import type { Citation } from '../shared/api';
 
 export interface ExportedFile {
   /** Workspace path, for the tab's name and the file's kind. */
@@ -39,6 +43,8 @@ export interface ExportData {
   notes: Record<string, ExportedNote>;
   files: Record<string, ExportedFile>;
   exported: string;
+  /** What the notes point at on the map. */
+  map?: { entries: MapEntry[]; citations: Citation[]; notes: Record<string, string> };
 }
 
 declare global {
@@ -68,7 +74,7 @@ function bytesOf(key: string): Uint8Array | null {
 interface Tab {
   id: number;
   /** A document, or a note shown as a page. */
-  kind: 'file' | 'note';
+  kind: 'file' | 'map';
   key: string;
   path: string;
   rev?: string;
@@ -92,6 +98,13 @@ function targetOf(a: HTMLAnchorElement): { path: string; rev?: string; loc: Loca
   return { path, rev: a.getAttribute('data-rev') ?? undefined, loc };
 }
 
+/** The map gets everything from the folder, once, before it is first drawn. */
+export function readMap(): void {
+  const { map, main } = window.LOCUS_EXPORT;
+  bridge.reading = { picture: (path) => bytesOf(path), notes: map?.notes ?? {} };
+  setMap({ entries: map?.entries ?? [], citations: map?.citations ?? [], loaded: true, note: main });
+}
+
 export function Viewer() {
   const data = window.LOCUS_EXPORT;
   const [noteShown, setNoteShown] = useState(data.main);
@@ -103,6 +116,13 @@ export function Viewer() {
   const [dragging, setDragging] = useState(false);
   const handles = useRef(new Map<number, ViewerHandle | null>());
   const noteHost = useRef<HTMLDivElement>(null);
+  const panes = useRef<HTMLDivElement>(null);
+  const [toast, setToast] = useState<{ text: string } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const note = data.notes[noteShown];
 
@@ -129,13 +149,54 @@ export function Viewer() {
     });
   };
 
-  // Links in the note open what they cite.
+  const openMap = () =>
+    setTabs((ts) => {
+      const found = ts.find((t) => t.kind === 'map');
+      const tab: Tab = found ?? { id: nextId++, kind: 'map', key: MAP_TAB, path: MAP_TAB };
+      setActive(tab.id);
+      return found ? ts : [...ts, tab];
+    });
+
+  const openOnMap = (t: MapTarget) => {
+    const entries = data.map?.entries ?? [];
+    const hits = targetItems(entries, t);
+    openMap();
+    showTarget(t);
+    if (hits.length && !hits.some((e) => itemPoints(entries, e.item).length)) {
+      setToast({ text: isLabels(t) ? 'None of these has a position on the map' : `${hits[0].item.name} has no position on the map` });
+    }
+  };
+
+  useEffect(() => setMap({ note: noteShown }), [noteShown]);
+  bridge.toast = (text) => setToast({ text });
+  bridge.openFile = (path) => open(path, undefined, {});
+  bridge.openCitation = (c) => {
+    // Cited in the notes of something else on the map: that is where to look.
+    if (isMapItem(c.note)) return showTarget({ path: c.note }, data.map?.entries.find((e) => e.path === c.note)?.id);
+    setNoteShown(c.note);
+    const same = (data.map?.citations ?? []).filter((x) => x.note === c.note && x.dest === c.dest);
+    setTimeout(() => {
+      const links = [...(noteHost.current?.querySelectorAll<HTMLElement>('a[data-dest]') ?? [])].filter((a) => a.dataset.dest === c.dest);
+      const a = links[same.indexOf(c)] ?? links[0];
+      if (!a) return;
+      a.scrollIntoView({ block: 'center' });
+      a.classList.add('found');
+      setTimeout(() => a.classList.remove('found'), 2500);
+    }, 40);
+  };
+
+  // Links in the note, and in the notes on the map's cards, open what they cite.
   useEffect(() => {
-    const host = noteHost.current;
+    const host = panes.current;
     if (!host) return;
     const onClick = (e: MouseEvent) => {
       const a = (e.target as HTMLElement).closest('a');
-      if (!a) return;
+      if (!a?.closest('.note, .map-words')) return;
+      const map = a.getAttribute('data-map');
+      if (map) {
+        e.preventDefault();
+        return openOnMap(JSON.parse(map));
+      }
       const t = targetOf(a as HTMLAnchorElement);
       if (!t) return; // a plain web link opens as usual
       e.preventDefault();
@@ -158,11 +219,13 @@ export function Viewer() {
         <span className="ws-name" title={`Exported from ${data.workspace}`}>{data.workspace}</span>
         <span className="muted" style={{ fontSize: 12.5 }}>a Locus note · read-only</span>
         <div className="spacer" />
+        {data.map && <button className="outline" title="Show the map these notes point at" onClick={openMap}><Icon name="layers" /> Map</button>}
         <a className="muted" style={{ fontSize: 12.5 }} href="https://github.com/DanKrsi/locus" target="_blank" rel="noreferrer">
           Made with Locus
         </a>
       </div>
       <div
+        ref={panes}
         className="panes"
         onMouseMove={(e) => {
           if (!dragging) return;
@@ -199,9 +262,9 @@ export function Viewer() {
           <div className="pane" style={{ flex: 1 }}>
             <div className="tabs">
               {tabs.map((t) => (
-                <div key={t.id} className={'tab' + (t.id === active ? ' active' : '')} title={t.path} onMouseDown={(e) => (e.button === 1 ? closeTab(t.id) : setActive(t.id))}>
-                  <Icon name={kindIcon(fileKind(t.path))} size={14} />
-                  <span className="title">{basename(t.path)}</span>
+                <div key={t.id} className={'tab' + (t.id === active ? ' active' : '')} title={t.kind === 'map' ? 'Map' : t.path} onMouseDown={(e) => (e.button === 1 ? closeTab(t.id) : setActive(t.id))}>
+                  <Icon name={t.kind === 'map' ? 'pin' : kindIcon(fileKind(t.path))} size={14} />
+                  <span className="title">{t.kind === 'map' ? 'Map' : basename(t.path)}</span>
                   {t.revLabel && <span className="badge mark">{t.revLabel}</span>}
                   <span className="close" onMouseDown={(e) => { e.stopPropagation(); closeTab(t.id); }}><Icon name="x" size={12} /></span>
                 </div>
@@ -213,12 +276,15 @@ export function Viewer() {
                 <div>Click a green link in the note to open what it points at, right at the spot.</div>
               </div>
             )}
-            {tabs.map((t) => (
+            {tabs.map((t) => t.kind === 'map' ? (
+              <div key={t.id} className={'viewer map-viewer' + (t.id === active ? '' : ' hidden')}><MapView visible={t.id === active} /></div>
+            ) : (
               <Doc key={t.id} tab={t} visible={t.id === active} zoom={zoom} onZoom={setZoom} handles={handles} files={data.files} />
             ))}
           </div>
         </div>
       </div>
+      {toast && <div className="toast">{toast.text}</div>}
     </div>
   );
 

@@ -7,7 +7,7 @@ import { isCanvas } from '../core/canvas';
 import { isMapItem, parseItem, serializeItem } from '../core/mapitem';
 import { merge3 } from '../core/merge';
 import type { FileChange } from '../shared/api';
-import { bytesAt, changesBetween, find, lookAgain, made, Moved, newest, post, remember, setNewest, shaOf, textOf, treeAt, versionsOf, type Me, type Tree } from './workspace';
+import { bytesAt, changesFollowed, find, lookAgain, made, Moved, newest, post, remember, setNewest, shaOf, textOf, treeAt, versionsOf, type FileEntry, type Me, type Tree } from './workspace';
 
 interface Draft {
   path: string;
@@ -20,6 +20,8 @@ interface Draft {
   base: string | null;
   /** The shared file it clashes with (null: deleted there), while the person hasn't chosen. */
   clash?: { theirs: string | null };
+  /** Put back from an older version: never mixed with someone else's change, but asked about. */
+  whole?: boolean;
 }
 
 export type SaveState = { state: 'saved' | 'waiting' | 'saving' } | { state: 'stuck'; why: string } | { state: 'clash'; files: number };
@@ -38,6 +40,8 @@ let timer: number | undefined;
 let firstWaiting = 0;
 let sending = false;
 let problem: string | null = null;
+/** What the version that holds files put back is called, whenever it goes. */
+let says: string | null = null;
 /** Tries in a row that failed: each waits longer than the last, up to five minutes. */
 let failed = 0;
 let clashed: (paths: string[]) => void = () => undefined;
@@ -153,13 +157,13 @@ export async function readNow(path: string, reader: string): Promise<Uint8Array>
 }
 
 /** Names Windows, macOS and git all take, since the files go to every computer. */
-function badName(path: string): string | null {
+export function badName(path: string, longest = 200): string | null {
   for (const s of path.split('/').slice(1)) {
     if (!s || /^\.{1,2}$/.test(s) || /^\.git/i.test(s)) return 'needs another name';
     if (/[<>:"\\|?*\u0000-\u001f]/.test(s)) return 'has a character in its name that Windows doesn\'t allow (< > : " \\ | ? *)';
     if (/[. ]$/.test(s) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s)) return "has a name Windows doesn't allow";
   }
-  return path.length > 200 ? 'has too long a name' : null;
+  return path.length > longest ? 'has too long a name' : null;
 }
 
 export interface Change {
@@ -238,6 +242,9 @@ export function together(path: string, base: string, mine: string, theirs: strin
   return crlf ? text.replace(/\n/g, '\r\n') : text;
 }
 
+/** Whether two people's changes to this file can be put together at all. */
+const mixes = (path: string) => isMapItem(path) || (!isCanvas(path) && /\.(md|txt|csv)$/i.test(path));
+
 /** Settles drafts made from a file that has changed in the shared copy since. */
 async function settle(): Promise<void> {
   const t = newest()!;
@@ -252,7 +259,7 @@ async function settle(): Promise<void> {
     }
     if (d.clash && d.clash.theirs === theirs) {
       // Still waiting for the person, who may meanwhile have gone on typing.
-    } else if (d.sha && d.base && theirs) {
+    } else if (d.sha && d.base && theirs && !d.whole && mixes(d.path)) {
       const text = together(d.path, textOf(await bytesAt(d.base)), textOf(await bytesAt(d.sha)), textOf(await bytesAt(theirs)));
       if (text !== null) {
         const bytes = new TextEncoder().encode(text);
@@ -266,6 +273,9 @@ async function settle(): Promise<void> {
     }
     if (!d.clash || d.clash.theirs !== theirs) asks.push(d.path);
     await keep({ ...d, clash: { theirs } });
+    // Choosing the older file now replaces theirs, so that is what Undo has to bring back.
+    const back = lastPut.get(d.path);
+    if (back && (back.after?.sha ?? null) === d.sha) back.before = t.files.get(d.path) ?? null;
   }
   if (merged) filesChanged();
   if (asks.length) clashed(clashes());
@@ -332,7 +342,10 @@ async function sendNow(message: string | null): Promise<string | null> {
     if (await lookAgain()) filesChanged();
     await settle();
     const go = [...drafts.values()].filter((d) => !d.clash);
-    if (!go.length && message === null) return newest()!.commit;
+    if (!go.length && message === null) {
+      says = null;
+      return newest()!.commit;
+    }
     const parent = newest()!;
     const files: Record<string, unknown>[] = [];
     let inline = 0;
@@ -357,11 +370,12 @@ async function sendNow(message: string | null): Promise<string | null> {
     }
     let sha: string;
     try {
-      sha = ((await (await post('save', JSON.stringify({ parent: parent.commit, message: message ?? `Automatic version (${who.name}, in a browser)`, files }))).json()) as { sha: string }).sha;
+      sha = ((await (await post('save', JSON.stringify({ parent: parent.commit, message: message ?? (go.some((d) => d.whole) ? says : null) ?? `Automatic version (${who.name}, in a browser)`, files }))).json()) as { sha: string }).sha;
     } catch (e) {
       if (e instanceof Moved) continue; // someone else was first: look at theirs, then try again
       throw e;
     }
+    says = null;
     await setNewest(sha);
     for (const d of go) {
       const is = drafts.get(d.path);
@@ -376,27 +390,100 @@ async function sendNow(message: string | null): Promise<string | null> {
 }
 
 /** Sends every draft that can go. Returns the version that holds them. */
-export function send(message: string | null = null): Promise<string | null> {
+export const send = (message: string | null = null): Promise<string | null> => inLine(() => sendInLine(message));
+
+async function sendInLine(message: string | null): Promise<string | null> {
   clearTimeout(timer);
   timer = undefined;
   firstWaiting = 0;
-  return inLine(async () => {
-    sending = true;
+  sending = true;
+  tell();
+  try {
+    const sha = await sendNow(message);
+    problem = null;
+    failed = 0;
+    return sha;
+  } catch (e) {
+    problem = String((e as Error)?.message ?? e);
+    failed++;
+    throw e;
+  } finally {
+    sending = false;
+    if (unsent() && timer === undefined) soon();
     tell();
+  }
+}
+
+// ---------- Older versions ----------
+
+export interface PutBack {
+  path: string;
+  /** The file from the older version; null takes the file out. */
+  to: FileEntry | null;
+  /** The file it replaces, as the person saw it when they said yes. */
+  from: FileEntry | null;
+}
+
+/** What the last putBack replaced and left, for Undo. */
+let lastPut = new Map<string, { before: FileEntry | null; after: FileEntry | null }>();
+
+/**
+ * Puts files of an older version on top of the newest one, as one version of their own. What isn't
+ * sent yet goes first, so the files as they are now are in the history; when that fails, nothing
+ * is changed. The shared copy has the contents already, so none are sent.
+ */
+export function putBack(files: PutBack[], message: string): Promise<{ asks: string[]; waiting: boolean }> {
+  return inLine(async () => {
+    const settled = () => {
+      if (clashes().length) throw new Error(`Choose what to keep of ${clashes().map((p) => p.slice(1)).join(', ')} first: someone else changed it too.`);
+    };
+    settled();
+    await sendInLine(null);
+    settled();
+    const mine = new Set(files.map((f) => f.path));
     try {
-      const sha = await sendNow(message);
-      problem = null;
-      failed = 0;
-      return sha;
+      for (const f of files) await keep({ path: f.path, sha: f.to?.sha ?? null, size: f.to?.size ?? 0, bytes: null, base: f.from?.sha ?? null, whole: true });
     } catch (e) {
-      problem = String((e as Error)?.message ?? e);
-      failed++;
+      for (const p of mine) await drop(p).catch(() => undefined);
       throw e;
-    } finally {
-      sending = false;
-      if (unsent() && timer === undefined) soon();
-      tell();
     }
+    lastPut = new Map(files.map((f) => [f.path, { before: f.from, after: f.to }]));
+    says = message;
+    const waiting = await sendInLine(null).then(() => false, () => true);
+    return { asks: clashes().filter((p) => mine.has(p)), waiting };
+  });
+}
+
+/** Undoes the last putBack, except for files changed since, by anyone. */
+export function undoPutBack(message: string): Promise<{ restored: number; skipped: number }> {
+  return inLine(async () => {
+    // Someone else may have changed one a moment ago. Out of reach, what is here has to do.
+    if (await lookAgain().catch(() => false)) {
+      await settle();
+      filesChanged();
+    }
+    const undo = lastPut;
+    lastPut = new Map();
+    const t = await working();
+    const asLeft = (path: string): boolean => {
+      const u = undo.get(path);
+      const is = find(t, path);
+      if (!u || (u.after?.sha ?? null) !== (t.files.get(path)?.sha ?? null)) return false;
+      // Another file has the name now, in other capitals: only when that one goes back as well.
+      return !is || is.path === path || asLeft(is.path);
+    };
+    const back = [...undo].filter(([path]) => asLeft(path));
+    for (const [path, { before }] of back) {
+      const shared = newest()!.files.get(path)?.sha ?? null;
+      const d = drafts.get(path);
+      if ((before?.sha ?? null) === shared) await drop(path);
+      else await keep({ path, sha: before?.sha ?? null, size: before?.size ?? 0, bytes: null, base: d ? d.base : shared, whole: true });
+    }
+    if (back.length) {
+      says = message;
+      await sendInLine(null).catch(() => undefined);
+    }
+    return { restored: back.length, skipped: undo.size - back.length };
   });
 }
 
@@ -439,7 +526,7 @@ export function onSaveState(cb: (s: SaveState) => void): () => void {
 /** What changed since the last version someone named, counting what was sent by itself since. */
 export async function sinceNamed(): Promise<FileChange[]> {
   const named = (await versionsOf()).find((v) => !v.auto);
-  return changesBetween(named ? await treeAt(named.sha) : { commit: '', files: new Map() }, await working());
+  return changesFollowed(named ? await treeAt(named.sha) : { commit: '', files: new Map() }, await working());
 }
 
 /** Who is told when files have changed, and when some need a choice. */

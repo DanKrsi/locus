@@ -221,6 +221,7 @@ svg.ico { width: 16px; height: 16px; flex: none; }
 .tab:hover { background: var(--panel-2); color: var(--text); }
 .tab.active { background: var(--panel); border-color: var(--border); color: var(--text); margin-bottom: -1px; padding-bottom: 6px; }
 .tab .title { overflow: hidden; text-overflow: ellipsis; }
+.tab .dot, .tab .close { flex: none; }
 .tab .close { width: 18px; height: 18px; border-radius: 4px; display: grid; place-items: center; color: var(--faint); }
 .tab .close:hover { background: var(--accent-soft); color: var(--text); }
 .tab .dot { color: var(--accent); font-size: 12px; }

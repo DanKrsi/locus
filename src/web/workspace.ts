@@ -2,6 +2,8 @@
 // each named by its git SHA. A SHA always means the same bytes, so whatever has been read once is
 // kept (here for text, by the browser for everything), and only "which version is newest" is ever
 // asked again.
+import { readNoteId } from '../core/noteid';
+import { carriesId, pairById } from '../core/restore';
 import type { FileChange, Version } from '../shared/api';
 
 export interface Me {
@@ -12,7 +14,7 @@ export interface Me {
   /** Whether changes are taken; the server decides, and refuses them otherwise. */
   edit: boolean;
 }
-interface FileEntry {
+export interface FileEntry {
   sha: string;
   size: number;
 }
@@ -235,4 +237,33 @@ export function changesBetween(a: Tree, b: Tree): FileChange[] {
   }
   for (const paths of gone.values()) for (const path of paths) out.push({ path, kind: 'deleted' });
   return out.sort((x, y) => x.path.localeCompare(y.path));
+}
+
+/** The permanent identity in a note, flowchart or map item, from the file itself. */
+const idOf = async (t: Tree, path: string) => (carriesId(path) ? readNoteId(path, await textAt(t.files.get(path)!.sha, true)) : undefined);
+
+export async function sameNote(a: Tree, was: string, b: Tree, is: string): Promise<boolean> {
+  const id = await idOf(b, is);
+  return !!id && id === (await idOf(a, was));
+}
+
+/** The same, with a note that was renamed and then edited still counting as renamed. */
+export const changesFollowed = (a: Tree, b: Tree): Promise<FileChange[]> => pairById(changesBetween(a, b), (p) => idOf(a, p), (p) => idOf(b, p));
+
+/** A file in an older version, by the name it has now when it was renamed since. */
+export async function findThen(then: Tree, now: Tree, path: string): Promise<(FileEntry & { path: string }) | undefined> {
+  const there = find(then, path);
+  if (there) return there;
+  const is = find(now, path);
+  if (!is) return undefined;
+  const gone = [...then.files].filter(([p]) => !now.files.has(p));
+  // Empty files are all alike, which says nothing.
+  const same = is.size ? gone.find(([, e]) => e.sha === is.sha) : undefined;
+  if (same) return { ...same[1], path: same[0] };
+  const id = gone.length ? await idOf(now, is.path) : undefined;
+  if (!id) return undefined;
+  const notes = gone.filter(([p]) => carriesId(p));
+  const ids = await Promise.all(notes.map(([p]) => idOf(then, p)));
+  const i = ids.indexOf(id);
+  return i < 0 ? undefined : { ...notes[i][1], path: notes[i][0] };
 }

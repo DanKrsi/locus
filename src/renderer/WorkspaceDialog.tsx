@@ -5,7 +5,7 @@ import { isCanvas } from '../core/canvas';
 import { basename, fileKind } from '../core/link';
 import { isMapItem } from '../core/mapitem';
 import type { FileChange, RestorePlan, Terminology, Version } from '../shared/api';
-import { api } from './api';
+import { api, ON_WEB, READ_ONLY } from './api';
 import { Icon, kindIcon } from './icons';
 import { longDate, term } from './terms';
 
@@ -29,6 +29,11 @@ const MARKS: Record<Mark, [string, string]> = {
   absent: ['not in this version', 'muted'],
   gone: ['deleted', 'danger'],
 };
+
+/** The website saves by itself all the time, so what counts there is the last version someone named. */
+const LAST = ON_WEB ? 'the last named version' : 'the last version';
+/** Who made it is shown beside it. */
+const saidBy = (v: Version) => (ON_WEB && v.author ? v.message.replace(/^(Automatic version) \((.*), in a browser\)$/, '$1') : v.message);
 
 const fileIcon = (path: string) => (isCanvas(path) ? 'flow' : isMapItem(path) ? 'map' : kindIcon(fileKind(path)));
 const count = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -76,7 +81,7 @@ export function WorkspaceDialog(p: Props) {
   const [selected, setSelected] = useState<string | null>(p.initial ? known(p.initial) : known(was?.selected));
   const [base, setBase] = useState(was?.base ?? NOW);
   const [only, setOnly] = useState(was?.only ?? false);
-  const [auto, setAuto] = useState(was?.auto ?? false);
+  const [auto, setAuto] = useState(was?.auto ?? ON_WEB);
   const [open, setOpen] = useState<Set<string>>(was?.open ?? new Set());
   const [filter, setFilter] = useState('');
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -93,11 +98,16 @@ export function WorkspaceDialog(p: Props) {
   const compared = p.versions.find((v) => v.sha === base);
   // "Now" beside the files as they are now means the last version: what hasn't been saved yet.
   const latest = !selected;
+  /** On the website: no version has a name yet, so there is nothing to measure the files against. */
+  const nameless = ON_WEB && !p.versions.some((v) => !v.auto);
+  /** On the website others save while this is open. */
+  const newest = ON_WEB ? p.versions[0]?.sha : undefined;
 
   useEffect(() => {
     api.uncommitted().then((c) => setUnsaved(c.filter((f) => !f.path.startsWith('/.locus/')).length), () => setUnsaved(null));
-    api.head().then(setHead, () => setHead(null));
-  }, []);
+    if (ON_WEB) setHead(p.versions.find((v) => !v.auto)?.sha ?? null);
+    else api.head().then(setHead, () => setHead(null));
+  }, [newest]);
 
   const pick = (sha: string | null) => {
     setSelected(sha);
@@ -113,14 +123,16 @@ export function WorkspaceDialog(p: Props) {
     return p.versions.indexOf(compared) > index ? { from: compared.sha, to: selected!, showsNewer: true } : { from: selected!, to: compared.sha, showsNewer: false };
   };
 
+  const listedFor = useRef('');
   useEffect(() => {
     let cancelled = false;
-    setRows(null);
+    if (listedFor.current !== `${selected}|${base}`) setRows(null);
+    listedFor.current = `${selected}|${base}`;
     setError(null);
     (async () => {
       const files = await api.listFiles(selected ?? undefined);
       const s = span();
-      const changes: FileChange[] = s ? await api.changesBetween(s.from, s.to) : latest ? await api.uncommitted() : await api.versionChanges(selected!);
+      const changes: FileChange[] = s ? await api.changesBetween(s.from, s.to) : latest ? (nameless ? [] : await api.uncommitted()) : await api.versionChanges(selected!);
       const newer = s ? s.showsNewer : true;
       const byPath = new Map<string, Row>(files.map((path) => [path, { path }]));
       const set = (path: string, mark: Mark, other?: string) => !path.startsWith('/.locus/') && byPath.set(path, { path, mark, other });
@@ -136,7 +148,7 @@ export function WorkspaceDialog(p: Props) {
     return () => {
       cancelled = true;
     };
-  }, [selected, base]);
+  }, [selected, base, newest]);
 
   const box = useRef<HTMLInputElement>(null);
   useEffect(() => box.current?.focus(), []);
@@ -223,7 +235,7 @@ export function WorkspaceDialog(p: Props) {
     const pair = sides(r);
     return (
       <div key={r.path} className={'tree-row' + (r.mark === 'absent' || r.mark === 'gone' ? ' ghost openable' : '')} style={{ paddingLeft: 8 + indent * 18 }} onClick={() => openRow(r)} title={r.path.slice(1)}>
-        {!latest && <input type="checkbox" aria-label={`Choose ${basename(r.path)}`} checked={picked.has(r.path)} onClick={(e) => e.stopPropagation()} onChange={() => toggle([r.path])} />}
+        {!latest && !READ_ONLY && <input type="checkbox" aria-label={`Choose ${basename(r.path)}`} checked={picked.has(r.path)} onClick={(e) => e.stopPropagation()} onChange={() => toggle([r.path])} />}
         <Icon name={fileIcon(r.path)} />
         <span className="name">{basename(r.path)}</span>
         {query && <span className="muted where">{r.path.slice(1, -basename(r.path).length - 1)}</span>}
@@ -233,7 +245,7 @@ export function WorkspaceDialog(p: Props) {
             <Icon name="compare" size={12} /> Compare
           </button>
         )}
-        {!latest && r.mark !== 'absent' && r.mark !== 'gone' && (
+        {!latest && !READ_ONLY && r.mark !== 'absent' && r.mark !== 'gone' && (
           <button className="row-btn" title="Put this file back as it was in this version" onClick={(e) => { e.stopPropagation(); void askRestore([r.path]); }}>
             <Icon name="undo" size={12} /> Restore
           </button>
@@ -268,7 +280,7 @@ export function WorkspaceDialog(p: Props) {
           aria-expanded={!hidden}
           onClick={() => setOpen((o) => { const n = new Set(o); if (!n.delete(folder)) n.add(folder); return n; })}
         >
-          {!latest && (
+          {!latest && !READ_ONLY && (
             <input
               type="checkbox"
               aria-label={`Choose the folder ${parts[d - 1]}`}
@@ -292,7 +304,7 @@ export function WorkspaceDialog(p: Props) {
 
   const autos = p.versions.filter((v) => v.auto).length;
   const listed = p.versions.filter((v) => auto || !v.auto || v.sha === selected);
-  const label = (v: Version) => `${git ? `${v.sha.slice(0, 7)} · ` : ''}${longDate(v.date)} · ${v.message}`;
+  const label = (v: Version) => `${git ? `${v.sha.slice(0, 7)} · ` : ''}${longDate(v.date)} · ${saidBy(v)}${ON_WEB && v.author ? ` (${v.author})` : ''}`;
   const summary = (['changed', 'moved', 'new', 'deleted', 'gone', 'absent'] as Mark[]).filter((m) => totals.get(m)).map((m) => `${totals.get(m)} ${MARKS[m][0]}`).join(' · ');
 
   return (
@@ -302,25 +314,25 @@ export function WorkspaceDialog(p: Props) {
           <h2>{term(p.terminology, 'workspace')}</h2>
           <span className="muted ws-path" title={p.root}>{p.name}</span>
           <div className="spacer" />
-          <button className="outline" onClick={p.onShare} title="Send this workspace to someone, or keep a copy online">
+          {!ON_WEB && <button className="outline" onClick={p.onShare} title="Send this workspace to someone, or keep a copy online">
             <Icon name="share" /> {term(p.terminology, 'share')}…
-          </button>
+          </button>}
           <button className="icon" title="Close (Esc)" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button>
         </div>
         <div className="history-cols">
           <div className="history-list">
             <button className={'history-item' + (latest ? ' selected' : '')} onClick={() => pick(null)}>
               <span className="msg">{git ? term('git', 'latest') : 'As it is now'}</span>
-              <span className="when">{unsaved === null ? '' : unsaved ? `${count(unsaved, 'file')} not saved in a version yet` : 'Everything is saved in a version'}</span>
+              <span className="when">{unsaved === null ? '' : ON_WEB ? (nameless ? 'No version has a name yet' : unsaved ? `${count(unsaved, 'file')} changed since ${LAST}` : `Nothing new since ${LAST}`) : unsaved ? `${count(unsaved, 'file')} not saved in a version yet` : 'Everything is saved in a version'}</span>
             </button>
             {listed.map((v) => (
               <button key={v.sha} className={'history-item' + (v.sha === selected ? ' selected' : '')} onClick={() => pick(v.sha)}>
-                <span className="msg">{git && <span className="mono sha">{v.sha.slice(0, 7)}</span>}{v.message}</span>
-                <span className="when">{longDate(v.date)}{v.auto && <span className="badge muted">{git ? 'auto-commit' : 'automatic'}</span>}</span>
+                <span className="msg">{git && <span className="mono sha">{v.sha.slice(0, 7)}</span>}{saidBy(v)}</span>
+                <span className="when">{longDate(v.date)}{ON_WEB && v.author && ` · ${v.author}`}{v.auto && !ON_WEB && <span className="badge muted">{git ? 'auto-commit' : 'automatic'}</span>}</span>
               </button>
             ))}
             {autos > 0 && (
-              <button className="history-more" title="Locus saves these by itself: when you cite a file, move one, or restore an older version" onClick={() => setAuto(!auto)}>
+              <button className="history-more" title={ON_WEB ? 'Locus saves these by itself, shortly after someone changes something' : 'Locus saves these by itself: when you cite a file, move one, or restore an older version'} onClick={() => setAuto(!auto)}>
                 {auto ? 'Hide' : 'Show'} {count(autos, 'automatic version')}
               </button>
             )}
@@ -332,7 +344,7 @@ export function WorkspaceDialog(p: Props) {
                 <span className="muted">Compared with</span>
                 <select aria-label="Compared with" value={!latest && base === NOW ? NOW : compared ? base : latest ? NOW : BEFORE}
                   onChange={(e) => { setBase(e.target.value); if (e.target.value !== NOW) setOnly(true); }}>
-                  <option value={NOW}>{latest ? 'the last version' : 'the files now'}</option>
+                  <option value={NOW}>{latest ? LAST : 'the files now'}</option>
                   {!latest && <option value={BEFORE}>the version before it</option>}
                   {p.versions.filter((v) => v.sha !== selected && (auto || !v.auto || v.sha === base)).map((v) => <option key={v.sha} value={v.sha}>{label(v)}</option>)}
                 </select>
@@ -340,7 +352,7 @@ export function WorkspaceDialog(p: Props) {
               <label className="ws-only"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Only what’s different</label>
             </div>
             <div className="muted ws-summary">
-              {error ? '' : rows === null ? 'Loading…' : summary || (latest && !compared ? 'Nothing has changed since the last version.' : 'The two are the same.')}
+              {error ? '' : rows === null ? 'Loading…' : summary || (latest && !compared ? (nameless ? 'No version has a name yet. Pick one under “Compared with” to see what changed since.' : `Nothing has changed since ${LAST}.`) : 'The two are the same.')}
             </div>
             <div className="tree ws-tree">
               {error ? <div className="ws-error">{error}</div> : rows && !tree.length ? <div className="muted" style={{ padding: 8 }}>{query ? 'No files match.' : only ? 'No files are different. Untick “Only what’s different” to see them all.' : 'No files.'}</div> : tree}
@@ -349,11 +361,11 @@ export function WorkspaceDialog(p: Props) {
         </div>
         <div className="dialog-foot">
           <span className="muted ws-hint">
-            {latest ? 'Click a file to open it. Pick a version on the left to see the workspace as it was.' : `Click a file to open it as it was${current ? ` on ${longDate(current.date)}` : ''}. Tick files or folders to restore them.`}
+            {latest ? 'Click a file to open it. Pick a version on the left to see the workspace as it was.' : `Click a file to open it as it was${current ? ` on ${longDate(current.date)}` : ''}. ${READ_ONLY ? '' : 'Tick files or folders to restore them.'}`}
           </span>
           <div className="spacer" />
-          {latest && !!unsaved && <button className="outline" onClick={p.onSaveVersion}><Icon name="save" /> {term(p.terminology, 'saveVersion')}</button>}
-          {!latest && (
+          {latest && !!unsaved && !READ_ONLY && <button className="outline" onClick={p.onSaveVersion}><Icon name="save" /> {term(p.terminology, 'saveVersion')}</button>}
+          {!latest && !READ_ONLY && (
             <>
               <button className="outline" onClick={() => void askRestore(null)}><Icon name="history" /> Restore everything…</button>
               <button className="primary" disabled={!picked.size} onClick={() => void askRestore([...picked])}><Icon name="undo" /> Restore selected{picked.size ? ` (${picked.size})` : ''}…</button>
@@ -407,12 +419,12 @@ function RestoreConfirm({ version, paths, plan, onCancel, onRestore }: { version
                 <div>
                   <label className="ws-only">
                     <input type="checkbox" checked={takeOut} onChange={(e) => setTakeOut(e.target.checked)} />
-                    <span>Also remove <b>{count(plan.extra.length, 'file')}</b> that {plan.extra.length === 1 ? 'isn’t' : 'aren’t'} in this version (to the Recycle Bin)</span>
+                    <span>Also remove <b>{count(plan.extra.length, 'file')}</b> that {plan.extra.length === 1 ? 'isn’t' : 'aren’t'} in this version {ON_WEB ? '(the version history keeps a copy)' : '(to the Recycle Bin)'}</span>
                   </label>
                   {names(plan.extra)}
                 </div>
               )}
-              <div className="muted">Everything as it is now is saved as an automatic version first, so you can always come back to it. Undo is offered straight after.</div>
+              <div className="muted">{ON_WEB ? 'This changes the files for everyone straight away. The files as they are now stay in the version history, so you can always come back to them. Undo is offered straight after.' : 'Everything as it is now is saved as an automatic version first, so you can always come back to it. Undo is offered straight after.'}</div>
             </>
           )}
         </div>

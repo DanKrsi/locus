@@ -16,7 +16,7 @@ import {
 } from '../core/link';
 import { mapLines } from '../core/remap';
 import { extractLinks } from '../core/mdlinks';
-import type { Citation, NoteLinkUpdate, Settings, SharingInfo, SyncResult, UpdateStatus, Version, WorkspaceInfo } from '../shared/api';
+import type { Citation, NoteLinkUpdate, RestoreResult, Settings, SharingInfo, SyncResult, UpdateStatus, Version, WorkspaceInfo } from '../shared/api';
 import { ConflictDialog, GitHubOpenDialog, ShareDialog } from './ShareDialogs';
 import { WorkspaceDialog, type RestoreRequest } from './WorkspaceDialog';
 import { movedPath } from '../core/rewrite';
@@ -88,6 +88,17 @@ interface Notice {
 
 /** What went wrong in the main process, without Electron's wrapping. */
 const ipcError = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '\w+': (\w*Error: )?/, '');
+
+/** What a restore on the website means for the others, and what Undo does. */
+function restoredForAll(r: RestoreResult): string {
+  const asks = r.asks?.length ?? 0;
+  const sent = r.waiting
+    ? 'This hasn’t reached the others yet: it goes as soon as the shared files can be reached.'
+    : asks
+      ? `${r.asks!.slice(0, 3).map((f) => f.slice(1)).join(', ')}${asks > 3 ? ` and ${asks - 3} more` : ''} ${asks === 1 ? 'was' : 'were'} changed by someone else at the same moment, so Locus asks which to keep.${(r.at?.length ?? 0) + r.removed.length > asks ? ' The rest is restored for everyone.' : ''}`
+      : 'Everyone has this now.';
+  return `${sent} Undo puts back what was there a moment ago, except in files changed since. The files as they were are also in the version history, in the Workspace window.`;
+}
 
 /** The links of a note with these destinations, once each, as a notice names them. */
 function noticeLinks(found: { dest: string; label: string; hint?: string }[], fallback: (dest: string) => string): NoticeLink[] {
@@ -850,7 +861,9 @@ export function App() {
         say({
           text: `${info.label || basename(map.path)} is no longer on the map.`,
           danger: true,
-          help: `Its file was deleted from the maps folder. ${ON_WEB ? 'Bring it back from an older version with the Locus app' : 'Restore it from the Recycle Bin'} and the link works again, or remove the link.`,
+          help: READ_ONLY
+            ? 'It was deleted. Someone who can change the files can bring it back from an older version.'
+            : `Its file was deleted from the maps folder. ${ON_WEB ? 'Open Workspace, pick an older version and restore it' : 'Restore it from the Recycle Bin'} and the link works again, or remove the link.`,
         });
       return;
     }
@@ -1171,6 +1184,33 @@ export function App() {
     });
   };
 
+  /** The same on the website, where it goes to everyone at once: worked out first, then asked. */
+  const askRestoreShared = async (tab: DocTab, rev: string) => {
+    if ((await notes.current?.saveAll()) === false) return showToast(WAITING_NOTE);
+    const plan = await api.planRestore(rev, [tab.path]).catch((e) => showToast(ipcError(e)));
+    if (!plan) return;
+    const to = plan.changed[0] ?? plan.back[0];
+    if (!to) return showToast(`${basename(tab.path)} is already the same as in that version`);
+    setConfirm({
+      title: `Put ${basename(to.path)} back as it was?`,
+      lines: [
+        `The file becomes what it was in the version of ${versionDate(rev) ? longDate(versionDate(rev)!) : 'that day'}, for everyone straight away.`,
+        'The file as it is now stays in the version history, and Undo is offered straight after.',
+      ],
+      action: 'Restore',
+      run: async () => {
+        const r = await restoreFiles({ rev, paths: [tab.path], takeOutExtra: false });
+        const at = r?.at?.[0];
+        if (!at) return;
+        // A map item as it is now shows on the map, not as a file.
+        if (isMapItem(at)) {
+          closeDoc(tab.id);
+          openDoc(at, false);
+        } else setDocTabs((ts) => ts.map((t) => (t.id === tab.id ? { ...t, path: at, rev: undefined, compare: undefined } : t)));
+      },
+    });
+  };
+
   /** The workspace window. Notes are saved first, so what it says about them is true. */
   const openWorkspaceWindow = async (rev?: string) => {
     await notes.current?.saveAll();
@@ -1191,22 +1231,23 @@ export function App() {
 
   /** Puts files, or the whole workspace, back as they were in a version (src/main/restore.ts). */
   const restoreFiles = async ({ rev, paths, takeOutExtra }: RestoreRequest) => {
-    if ((await notes.current?.saveAll()) === false) return showToast(WAITING_NOTE);
+    if ((await notes.current?.saveAll()) === false) return void showToast(WAITING_NOTE);
     setWorkspaceOpen(null);
-    const when = live.current.versions.find((v) => v.sha === rev)?.date;
+    const when = versionDate(rev);
     let r;
     try {
       r = await runBusy('Saving a version of everything as it is now, then restoring…', () => api.restoreFiles(rev, paths, takeOutExtra));
     } catch (e) {
-      return setNotice({ text: 'Nothing was restored.', help: ipcError(e), danger: true });
+      return void setNotice({ text: 'Nothing was restored.', help: ipcError(e), danger: true });
     }
     if (!r) return;
     await afterRestore(r.removed);
-    const what = !paths ? 'The workspace is' : paths.length === 1 ? `${basename(paths[0])} is` : `${r.written + r.removed.length} files are`;
+    const what = !paths ? 'The workspace is' : paths.length === 1 ? `${basename(r.at?.[0] ?? paths[0])} is` : `${r.written + r.removed.length} files are`;
     const failed = r.failed.slice(0, 3).map((f) => `${f.path.slice(1)} (${f.why})`).join(', ');
+    const onlyAsks = !!r.asks?.length && r.asks.length === r.written + r.removed.length;
     setNotice({
-      text: r.failed.length ? `Restored, except ${r.failed.length} file${r.failed.length === 1 ? '' : 's'}: ${failed}${r.failed.length > 3 ? '…' : ''}` : `${what} back as in the version of ${when ? longDate(when) : 'that day'}.`,
-      help: `This is an unsaved change: Save version keeps it. Undo returns everything as it was a moment ago, which is also saved as an automatic version in the ${term(terminology, 'workspace').toLowerCase()} window.${r.keptIn ? ` The Recycle Bin didn’t take the removed files, so they are in ${r.keptIn}.` : ''}`,
+      text: onlyAsks ? 'Nothing is restored for the others yet: it needs your choice.' : r.failed.length ? `Restored, except ${r.failed.length} file${r.failed.length === 1 ? '' : 's'}: ${failed}${r.failed.length > 3 ? '…' : ''}` : r.asks?.length ? `Restored, except ${r.asks.length === 1 ? `${basename(r.asks[0])}, which needs` : `${r.asks.length} files, which need`} your choice.` : `${what} back as in the version of ${when ? longDate(when) : 'that day'}${r.waiting ? ', only in this browser so far' : ''}.`,
+      help: ON_WEB ? restoredForAll(r) : `This is an unsaved change: Save version keeps it. Undo returns everything as it was a moment ago, which is also saved as an automatic version in the ${term(terminology, 'workspace').toLowerCase()} window.${r.keptIn ? ` The Recycle Bin didn’t take the removed files, so they are in ${r.keptIn}.` : ''}`,
       danger: r.failed.length > 0,
       actions: [
         {
@@ -1214,7 +1255,11 @@ export function App() {
           run: async () => {
             await notes.current?.saveAll();
             const before = await api.listFiles().catch(() => [] as string[]);
-            const u = await api.undoRestoreFiles().catch(() => ({ restored: 0, skipped: 0 }));
+            const u = await api.undoRestoreFiles().catch((e) => {
+              if (ON_WEB) showToast(ipcError(e));
+              return ON_WEB ? null : { restored: 0, skipped: 0 };
+            });
+            if (!u) return;
             const after = new Set(await api.listFiles().catch(() => before));
             await afterRestore(before.filter((f) => !after.has(f)));
             showToast(u.skipped ? `Undone; ${u.skipped} file${u.skipped === 1 ? '' : 's'} changed since and ${u.skipped === 1 ? 'was' : 'were'} left alone` : 'Undone: everything is as it was');
@@ -1222,6 +1267,7 @@ export function App() {
         },
       ],
     });
+    return r;
   };
 
   /** Finds live links in the active note whose file was moved outside the app, and offers to fix them. */
@@ -2315,7 +2361,7 @@ export function App() {
       } else if (READ_ONLY && ctrl && ((e.shiftKey && 'les'.includes(k)) || (e.altKey && k === 'l') || (!e.shiftKey && k === 'n'))) {
         // Citing, saving and making notes: not while the workspace is only read.
       } else if (ON_WEB && ctrl && e.shiftKey && k === 'h') {
-        // The workspace window isn't on the website yet.
+        // A browser may use these keys itself; the Workspace button opens the window.
       } else if (ctrl && e.shiftKey && k === 'l') {
         e.preventDefault();
         void cite();
@@ -2414,9 +2460,9 @@ export function App() {
               terminology={terminology}
               onSync={() => (conflicts ? setConflicts([...conflicts]) : void doSync())}
             />
-            {!ON_WEB && <button className="outline" onClick={() => void openWorkspaceWindow()} title="See every file and version, compare them, and restore older ones (Ctrl+Shift+H)">
+            <button className="outline" onClick={() => void openWorkspaceWindow()} title={READ_ONLY ? 'See every file and version, and compare them' : `See every file and version, compare them, and restore older ones${ON_WEB ? '' : ' (Ctrl+Shift+H)'}`}>
               <Icon name="layers" /> {term(terminology, 'workspace')}
-            </button>}
+            </button>
           </>
         )}
         <div className="spacer" />
@@ -2682,7 +2728,7 @@ export function App() {
               citations={citations}
               onCompare={(tab, rev) => setDocTabs((ts) => ts.map((t) => (t.id === tab.id ? { ...t, compare: rev } : t)))}
               onRestore={(tab, rev) =>
-                setConfirm({
+                ON_WEB ? void askRestoreShared(tab, rev) : setConfirm({
                   title: `Put ${basename(tab.path)} back as it was?`,
                   lines: [
                     `The file becomes what it was in the version of ${versionDate(rev) ?? 'that day'}, as an unsaved change.`,
@@ -2771,7 +2817,7 @@ export function App() {
           }}
           onClose={() => setBrowser(false)}
           onHistory={
-            browserSide === 'documents' && !ON_WEB
+            browserSide === 'documents'
               ? () => {
                   setBrowser(false);
                   void openWorkspaceWindow(browserRev);

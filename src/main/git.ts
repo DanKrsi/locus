@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { isCanvas } from '../core/canvas';
 import { isMapItem } from '../core/mapitem';
 import { readNoteId } from '../core/noteid';
+import { carriesId } from '../core/restore';
 import type { FileChange, Version } from '../shared/api';
 
 export const SNAPSHOT_REF = 'refs/locus/snapshots';
@@ -351,9 +352,6 @@ export async function changesSince(dir: string, rev: string): Promise<FileChange
     ...fresh.filter((c) => !both.has(c.path)),
   ];
 }
-
-/** Files that can carry a permanent identity: notes, flowcharts and map items. */
-export const carriesId = (path: string) => /\.(md|markdown)$/i.test(path) || isCanvas(path) || isMapItem(path);
 
 /** The identity a note, flowchart or map item carried in a version (or carries now). */
 export async function idIn(dir: string, path: string, rev?: string): Promise<string | undefined> {

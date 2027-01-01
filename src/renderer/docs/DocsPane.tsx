@@ -593,7 +593,7 @@ function VersionStrip({
               (i === comparedAt ? ' compare' : '')
             }
             style={{ left: `${pos(i)}%` }}
-            title={`${terminology === 'git' ? v.sha.slice(0, 7) + ' · ' : ''}${longDate(v.date)}\n${v.message}${tab.compare ? '\nClick to compare against this version' : ''}`}
+            title={`${terminology === 'git' ? v.sha.slice(0, 7) + ' · ' : ''}${longDate(v.date)}${v.author ? ` · ${v.author}` : ''}\n${v.message}${tab.compare ? '\nClick to compare against this version' : ''}`}
             onClick={() => onPick(v.sha)}
           />
         ))}
@@ -609,10 +609,10 @@ function VersionStrip({
           <Icon name="compare" size={12} /> Compare
         </button>
       )}
-      {tab.rev && !tab.compare && !ON_WEB && (
+      {tab.rev && !tab.compare && !READ_ONLY && (
         <button
           className="strip-btn"
-          title="Put the file back as it was in this version, as an unsaved change"
+          title={ON_WEB ? 'Put the file back as it was in this version, for everyone' : 'Put the file back as it was in this version, as an unsaved change'}
           onClick={() => onRestore(tab.rev!)}
         >
           <Icon name="undo" size={12} /> Restore this version

@@ -15,6 +15,8 @@ export interface Version {
   date: string;
   message: string;
   auto: boolean;
+  /** Who saved it (the website, where several people do). */
+  author?: string;
   /** The version it followed (none: the first). */
   parent?: string;
 }
@@ -45,6 +47,12 @@ export interface RestoreResult {
   failed: { path: string; why: string }[];
   /** Where the files taken out are, when Windows would not put them in the Recycle Bin. */
   keptIn?: string;
+  /** Where the files put back are now: a renamed note keeps its newer name (the website). */
+  at?: string[];
+  /** Files someone else changed at the same moment, waiting for a choice (the website). */
+  asks?: string[];
+  /** Put back in this browser, and not sent to the others yet (the website). */
+  waiting?: boolean;
 }
 
 /** One reference found in a workspace note. */

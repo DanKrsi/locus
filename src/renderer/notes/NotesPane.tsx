@@ -513,6 +513,10 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
     return true;
   };
 
+  /** The X on a tab: when its changes can't be written, the tab stays open and says so. */
+  const closeFromTab = (path: string) =>
+    void close(path).catch(() => p.toast(`${basename(path)} stays open: its changes couldn't be saved. They are still on screen.`));
+
   // Keep within the tab limit by closing the tabs viewed longest ago (close saves them first).
   const viewed = useRef(new Map<string, number>());
   const closing = useRef(new Set<string>());
@@ -1010,10 +1014,9 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
             {t.conflict ? (
               <span className="dot conflict" title={`Changed ${OUTSIDE} while you had unsaved changes: choose what to keep`}>!</span>
             ) : t.dirty ? (
-              <span className="dot">●</span>
-            ) : (
-              <span className="close" onMouseDown={(e) => { e.stopPropagation(); void close(t.path); }}><Icon name="x" size={12} /></span>
-            )}
+              <span className="dot" title="Unsaved changes">●</span>
+            ) : null}
+            <span className="close" title={t.dirty && !t.conflict ? 'Save and close' : 'Close'} onMouseDown={(e) => { if (e.button !== 0) return; e.stopPropagation(); closeFromTab(t.path); }}><Icon name="x" size={12} /></span>
           </div>
         ))}
         <button className="tab-add" title={`Open a note or flowchart${READ_ONLY ? '' : ' to edit'} (Ctrl+O)`} onClick={p.onOpen}><Icon name="folderOpen" size={14} /> Open</button>

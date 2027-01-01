@@ -129,7 +129,7 @@ const KEYS: [string, string][] = [
   ['This list', 'F1'],
 ];
 
-/** On the website: without the keys browsers keep for themselves, and as a Mac names them on a Mac. */
+/** On the website: without the keys browsers keep, or may use, for themselves, and as a Mac names them on a Mac. */
 const NOT_ON_WEB = ['New note', 'Workspace files and versions', 'Tour mode', 'Table'];
 const mac = ON_WEB && /Mac/.test(navigator.platform);
 const SHOWN = ON_WEB ? KEYS.filter(([what]) => !NOT_ON_WEB.includes(what)) : KEYS;

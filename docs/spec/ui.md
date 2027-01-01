@@ -94,6 +94,10 @@ Searching gives a flat list.
 - Map items look alike to git, which would take one deleted and one added for a rename: the
   identity in the file decides (`changesBetween` in `src/main/git.ts`).
 - The window comes back where it was left, until another workspace is opened. **Share** is here too.
+- **On the website** automatic versions show from the start, each with who made it, and *As it is
+  now* is measured against the last version someone named, since the site saves by itself. A
+  restore is one new version for everyone straight away; **Undo** leaves files anyone changed
+  since. A site that is only for reading shows the window without Restore or Save version.
 
 **Welcome screen** (shown when no workspace can be reopened): **Try the demo** first, then open a
 folder, create a workspace, open a shared `.locus` file, download from GitHub; and the recent
@@ -109,7 +113,7 @@ files is refused rather than written into.
 
 ## 4. Left pane: notes
 
-- Note tabs (● = unsaved), middle-click closes, drag to reorder (both panes), + new note.
+- Note tabs (● = unsaved, beside the close X, which saves before it closes), middle-click closes, drag to reorder (both panes), + new note.
 - **Right-click a tab**: Save, Rename…, Move to… (new folders are created), Save as… (what is on
   screen goes into a new file and the tab moves to it; the old file keeps what was last saved),
   Save a copy…, Copy link to this note, Export as a web page…, Export as PDF…, Export for

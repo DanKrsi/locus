@@ -8,17 +8,14 @@ import { fetchWith, findRoad, mapServices, placeBorder, searchPlaces } from '../
 import { matchLines } from '../core/merge';
 import { addNoteId, newNoteId, readNoteId } from '../core/noteid';
 import { mapLines, type Hunk } from '../core/remap';
+import { planFrom } from '../core/restore';
 import { followMoves, movedPath } from '../core/rewrite';
 import { updateLinks as linksUpdated } from '../core/upkeep';
 import { copyName } from '../core/copyname';
-import { DEFAULT_SETTINGS, type Api, type Citation, type Settings, type SyncResult } from '../shared/api';
-import { change, choose, clashes, readNow, send, sides, sinceNamed, unsent, working, type Change } from './drafts';
-import { bytesAt, changesBetween, find, textAt, treeAt, versionsOf, type Me } from './workspace';
+import { DEFAULT_SETTINGS, type Api, type Citation, type RestorePlan, type Settings, type SyncResult } from '../shared/api';
+import { badName, change, choose, clashes, putBack, readNow, send, sides, sinceNamed, undoPutBack, unsent, working, type Change, type PutBack } from './drafts';
+import { bytesAt, changesFollowed, find, findThen, sameNote, textAt, treeAt, versionsOf, type Me, type Tree } from './workspace';
 
-const LATER = "That isn't in the website yet.";
-const refuse = async (): Promise<never> => {
-  throw new Error(LATER);
-};
 const notHere = async (): Promise<never> => {
   throw new Error('That needs the Locus app on a computer.');
 };
@@ -38,11 +35,13 @@ function settings(): Settings {
 const isNote = (p: string) => /\.(md|canvas|mapitem)$/i.test(p) && !p.startsWith('/.locus/');
 /** Git's and Locus's own files are not the reader's. */
 const isShown = (p: string) => !p.startsWith('/.locus/') && !/\/\.git(ignore|attributes)$/.test(p);
+/** What restoring leaves alone: the website takes no changes to these. */
+const notRestored = (p: string) => p.startsWith('/.locus/') || /\/\.git/i.test(p);
 const treeOf = (rev?: string) => (rev ? treeAt(rev) : working());
 const list = async (rev?: string) => [...(await treeOf(rev)).files.keys()].filter(isShown).sort((a, b) => a.localeCompare(b));
 
 async function fileAt(path: string, rev?: string) {
-  const e = find(await treeOf(rev), path);
+  const e = rev ? await findThen(await treeAt(rev), await working(), path) : find(await working(), path);
   if (!e) throw new Error(rev ? `${path.slice(1)} isn't in that version.` : `${path.slice(1)} isn't in the shared files.`);
   return e;
 }
@@ -105,6 +104,60 @@ async function diffHunks(path: string, from: string): Promise<Hunk[]> {
   return was.sha === is.sha ? [] : hunksOf(await textAt(was.sha), await textAt(is.sha));
 }
 
+/** What a restore would do, and the files it was worked out from: the ones the person says yes to. */
+interface Planned {
+  key: string;
+  plan: RestorePlan;
+  then: Tree;
+  now: Tree;
+}
+let planned: Planned | null = null;
+
+async function planIt(rev: string, paths: string[] | null): Promise<Planned> {
+  const [then, now] = await Promise.all([treeAt(rev), working()]);
+  const plan = await planFrom(await changesFollowed(then, now), paths, (was, is) => sameNote(then, was, now, is), notRestored);
+  // Only renamed since: under the name it has now, nothing is different.
+  plan.changed = plan.changed.filter((c) => then.files.get(c.from)!.sha !== now.files.get(c.path)?.sha);
+  return { key: JSON.stringify([rev, paths]), plan, then, now };
+}
+
+/** The server takes this many files in one version. */
+const MOST = 2000;
+let lastRestored = '';
+
+async function restoreFiles(rev: string, paths: string[] | null, takeOutExtra: boolean) {
+  const key = JSON.stringify([rev, paths]);
+  const p = planned?.key === key ? planned : await planIt(rev, paths);
+  planned = null;
+  const failed: { path: string; why: string }[] = [];
+  const fits = (path: string) => {
+    const why = badName(path, 400);
+    if (why) failed.push({ path, why });
+    return !why;
+  };
+  const removed = takeOutExtra ? p.plan.extra.filter(fits) : [];
+  const going = new Set(removed);
+  const files = new Map<string, PutBack>();
+  for (const path of removed) files.set(path, { path, to: null, from: p.now.files.get(path)! });
+  const at: string[] = [];
+  for (const w of [...p.plan.changed, ...p.plan.back]) {
+    // The same name in other capitals is the same file on most computers.
+    const there = find(p.now, w.path);
+    const path = there && !going.has(there.path) ? there.path : w.path;
+    if (fits(path)) {
+      files.set(path, { path, to: p.then.files.get(w.from)!, from: p.now.files.get(path) ?? null });
+      at.push(path);
+    }
+  }
+  const result = { written: at.length, removed, failed, at };
+  if (!files.size) return result;
+  if (files.size > MOST) throw new Error(`This would change ${files.size} files, and the website can do ${MOST} at a time. Restore a few folders at a time.`);
+  const v = (await versionsOf()).find((x) => x.sha.startsWith(rev));
+  const when = v ? new Date(v.date).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' }) : rev.slice(0, 7);
+  lastRestored = !paths ? 'the workspace' : files.size === 1 ? [...files.keys()][0].slice(1) : `${files.size} files`;
+  return { ...result, ...(await putBack([...files.values()], `Automatic version (restored ${lastRestored} from ${when})`)) };
+}
+
 async function save(name: string, bytes: Uint8Array) {
   const url = URL.createObjectURL(new Blob([bytes as BlobPart]));
   const a = document.createElement('a');
@@ -122,10 +175,10 @@ export function webApi(who: Me): Api {
     listFiles: list,
     readFile: async (path, rev) => (rev ? bytesAt((await fileAt(path, rev)).sha) : readNow(path, 'screen')),
     readText: (path, rev) => textIn(path, rev),
-    exists: async (path, rev) => !!find(await treeOf(rev), path),
+    exists: async (path, rev) => !!(rev ? await findThen(await treeAt(rev), await working(), path) : find(await working(), path)),
     fileStamp: async (path) => find(await working(), path)?.sha ?? null,
     fileToken: async () => '',
-    fileChangedSince: async (path, rev) => find(await treeAt(rev), path)?.sha !== find(await working(), path)?.sha,
+    fileChangedSince: async (path, rev) => (await findThen(await treeAt(rev), await working(), path))?.sha !== find(await working(), path)?.sha,
     readExternal: async () => {
       throw new Error("This is outside the shared workspace, on the computer of whoever linked to it, so it can't be opened here.");
     },
@@ -146,7 +199,7 @@ export function webApi(who: Me): Api {
     // ---------- Versions ----------
     head: async () => (await treeAt()).commit,
     versions: versionsOf,
-    uncommitted: sinceNamed,
+    uncommitted: async () => (await sinceNamed()).filter((c) => isShown(c.path)),
     /** A version with a name, even when everything in it was sent by itself already. */
     saveVersion: async (message) => ((await sinceNamed()).length ? send(message || 'Saved version') : null),
     ensureVersion: async (path) => {
@@ -157,18 +210,23 @@ export function webApi(who: Me): Api {
       // Still waiting for a choice: no version has it as it is here.
       return find(t, path)?.sha === e.sha ? t.commit : null;
     },
-    changesSince: async (rev) => changesBetween(await treeAt(rev), await working()),
-    changesBetween: async (from, to) => changesBetween(await treeAt(from), await treeOf(to)).filter((c) => isShown(c.path)),
+    changesSince: async (rev) => (await changesFollowed(await treeAt(rev), await working())).filter((c) => isShown(c.path)),
+    changesBetween: async (from, to) => (await changesFollowed(await treeAt(from), await treeOf(to))).filter((c) => isShown(c.path)),
     versionChanges: async (sha) => {
       const v = (await versionsOf()).find((x) => x.sha.startsWith(sha));
       const before = v?.parent ? await treeAt(v.parent) : { commit: '', files: new Map() };
-      return changesBetween(before, await treeAt(sha));
+      return (await changesFollowed(before, await treeAt(sha))).filter((c) => isShown(c.path));
     },
     diffHunks,
     findMoved: async (path, at) => {
-      const was = await fileAt(path, at).catch(() => undefined);
-      const files = (await working()).files;
-      if (was) for (const [p, e] of files) if (e.sha === was.sha && p !== path) return p;
+      const [then, now] = await Promise.all([treeAt(at).catch(() => null), working()]);
+      const was = then && find(then, path);
+      const files = now.files;
+      if (was) {
+        for (const [p, e] of files) if (e.sha === was.sha && p !== path) return p;
+        const moved = (await changesFollowed(then, now)).find((c) => c.from === was.path);
+        if (moved) return moved.path;
+      }
       const name = path.slice(path.lastIndexOf('/'));
       const same = [...files.keys()].filter((p) => p !== path && p.endsWith(name));
       return same.length === 1 ? same[0] : null;
@@ -277,12 +335,12 @@ export function webApi(who: Me): Api {
       await change(back.map((u) => ({ path: u.note, bytes: bytes(u.before) })), 'links');
       return { restored: back.length, skipped: undo.length - back.length };
     },
-    // Going back to older versions from the website comes later.
-    restoreVersion: refuse,
-    undoRestore: refuse,
-    planRestore: refuse,
-    restoreFiles: refuse,
-    undoRestoreFiles: refuse,
+    // One file is restored like several (App.tsx), so the other person's changes are minded there too.
+    restoreVersion: notHere,
+    undoRestore: notHere,
+    planRestore: async (rev, paths) => (planned = await planIt(rev, paths)).plan,
+    restoreFiles: who.edit ? restoreFiles : notHere,
+    undoRestoreFiles: () => undoPutBack(`Automatic version (undid restoring ${lastRestored})`),
 
     // ---------- Sharing: the website is the shared copy ----------
     sharingStatus: async () => ({ remote: null, github: null, ahead: 0, behind: 0, conflicts: clashes(), account: null, canSignIn: false }),

@@ -3,6 +3,7 @@
 // ever grows, and Undo is the same thing done with the version saved just before.
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { planFrom } from '../core/restore';
 import type { RestorePlan, RestoreResult } from '../shared/api';
 import * as git from './git';
 
@@ -17,32 +18,13 @@ const full = (root: string, path: string) => join(root, path.slice(1));
 const present = (file: string) => fs.access(file).then(() => true, () => false);
 const stamp = (file: string) => fs.stat(file).then((s) => `${s.size}:${s.mtimeMs}`, () => null);
 
-/**
- * What putting these files (null: everything) back as they were in `rev` would do. A note that was
- * renamed since, put back on its own, gets its old contents under the name it has now, so links to
- * it keep working; putting the whole workspace back brings the old names back too.
- */
+/** What putting these files (null: everything) back as they were in `rev` would do. */
 export async function planRestore(root: string, rev: string, paths: string[] | null): Promise<RestorePlan> {
-  const wanted = paths && new Set(paths);
-  const plan: RestorePlan = { changed: [], back: [], extra: [] };
-  for (const c of await git.changesBetween(root, rev)) {
-    if (skip(c.path) || (c.from && skip(c.from))) continue;
-    if (c.kind === 'renamed' && c.from) {
-      if (!wanted) {
-        plan.back.push({ path: c.from, from: c.from });
-        plan.extra.push(c.path);
-      } else if (wanted.has(c.from) || wanted.has(c.path)) {
-        // Only an identity proves it is the same note; two that merely look alike stay two files.
-        const id = await git.idIn(root, c.path);
-        if (id && id === (await git.idIn(root, c.from, rev))) plan.changed.push({ path: c.path, from: c.from });
-        else if (wanted.has(c.from)) plan.back.push({ path: c.from, from: c.from });
-      }
-    } else if (wanted && !wanted.has(c.path)) continue;
-    else if (c.kind === 'modified') plan.changed.push({ path: c.path, from: c.path });
-    else if (c.kind === 'deleted') plan.back.push({ path: c.path, from: c.path });
-    else plan.extra.push(c.path);
-  }
-  return plan;
+  const sameNote = async (was: string, is: string) => {
+    const id = await git.idIn(root, is);
+    return !!id && id === (await git.idIn(root, was, rev));
+  };
+  return planFrom(await git.changesBetween(root, rev), paths, sameNote, skip);
 }
 
 /** Whether a text file ends its lines the Windows way. Git keeps such files with plain ones. */

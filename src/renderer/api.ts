@@ -35,7 +35,7 @@ export const held = (e: KeyboardEvent) => e.ctrlKey || (ON_WEB && e.metaKey);
 export const OUTSIDE = ON_WEB ? 'by someone else' : 'outside Locus';
 /** Where something deleted is afterwards. */
 export const DELETED = ON_WEB
-  ? { goes: (what: string) => `${what} deleted for everyone. Older versions still have it, so the Locus app can bring it back.`, done: (name: string) => `${name} was deleted` }
+  ? { goes: (what: string) => `${what} deleted for everyone. Older versions still have it: the Workspace window can bring it back.`, done: (name: string) => `${name} was deleted` }
   : { goes: (what: string) => `${what} to the Recycle Bin.`, done: (name: string) => `${name} is in the Recycle Bin` };
 
 /** Short version id as written into links. */

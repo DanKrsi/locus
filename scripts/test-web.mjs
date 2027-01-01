@@ -142,6 +142,19 @@ try {
   check(bar, 'saying how far it is while it loads');
   await shot('6-big');
 
+  // ---------- Every version, to look at ----------
+  await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+  const win = page.locator('.workspace-dialog');
+  await win.locator('.history-item', { hasText: 'First plan' }).click();
+  check(await until(async () => /different/.test(await win.locator('.ws-tree').innerText())), 'the workspace window shows an older version');
+  const has = await win.innerText();
+  check(!/Restore|Save version|Share|Tick/.test(has) && !(await win.locator('.ws-tree input[type="checkbox"]').count()), 'with nothing that restores or saves', has.slice(0, 400));
+  await shot('8-window');
+  await win.getByPlaceholder('Find a file by name').fill('Packing');
+  await win.locator('.tree-row', { hasText: 'Packing' }).first().hover();
+  await win.getByRole('button', { name: 'Compare' }).first().click();
+  check(await until(() => page.locator('.compare-head').count()), 'and two versions can be compared from it');
+
   await link('what to do').click();
   check(await until(() => page.locator('.react-flow', { hasText: 'Is it raining?' }).count()), 'the flowchart opens');
   check(!(await page.locator('.flow-toolbar').count()), 'to look at only');

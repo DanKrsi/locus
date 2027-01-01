@@ -1,7 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { EditorView } from '@codemirror/view';
 import { basename, dirname, formatReference, slugify, stem } from '../../core/link';
-import { api } from '../api';
+import { api, DELETED, ON_WEB, OUTSIDE, READ_ONLY } from '../api';
+import { picked } from '../files';
 import { decodeText } from '../files';
 import { withEol } from '../../core/text';
 import { Icon, type IconName } from '../icons';
@@ -230,7 +231,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
     setConflict(x.path, undefined);
   };
   const refused = (path: string, announce: boolean) => {
-    if (announce) p.toast(`${basename(path)} changed outside Locus. Choose what to keep in the bar above it.`);
+    if (announce) p.toast(`${basename(path)} was changed ${OUTSIDE}. Choose what to keep in the bar above it.`);
     return false;
   };
 
@@ -368,7 +369,14 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
 
   /** Saves a pasted or dropped picture as a new file under /images/<note name>/. */
   const saveImage = async (notePath: string, file: File): Promise<string | null> => {
-    const ext = ({ 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp', 'image/svg+xml': 'svg' } as Record<string, string>)[file.type] ?? 'png';
+    let photo: { name: string; bytes: Uint8Array };
+    try {
+      photo = await picked(file);
+    } catch (e) {
+      p.toast((e as Error).message);
+      return null;
+    }
+    const ext = photo.name !== file.name ? 'jpg' : ({ 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp', 'image/svg+xml': 'svg' } as Record<string, string>)[file.type] ?? 'png';
     const now = new Date();
     const two = (n: number) => String(n).padStart(2, '0');
     const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
@@ -379,10 +387,10 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
     try {
       let path = `${dir}/${base}.${ext}`;
       for (let n = 2; await api.exists(path); n++) path = `${dir}/${base}-${n}.${ext}`;
-      await api.writeNewFile(path, new Uint8Array(await file.arrayBuffer()));
+      await api.writeNewFile(path, photo.bytes);
       return path;
-    } catch {
-      p.toast("Couldn't save the picture");
+    } catch (e) {
+      p.toast(ON_WEB ? (e as Error).message : "Couldn't save the picture");
       return null;
     }
   };
@@ -453,6 +461,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       const cb = p.callbacks(() => doc.path);
       doc.view = createNoteEditor(host, {
         doc: text,
+        readOnly: READ_ONLY,
         zoom: zoomRef.current,
         ...cb,
         onSave: () => void save(doc.path, true),
@@ -477,7 +486,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
   /** A tab that can't close yet: its file changed outside Locus and the user hasn't chosen. */
   const keptOpen = (path: string) => {
     setActive(path);
-    p.toast(`${basename(path)} stays open: it changed outside Locus while you had unsaved changes. Choose what to keep first.`);
+    p.toast(`${basename(path)} stays open: it was changed ${OUTSIDE} while you had unsaved changes. Choose what to keep first.`);
     return false;
   };
 
@@ -565,10 +574,15 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       return [
         { label: 'Close', run: () => void close(path) },
         { label: 'Close others', disabled: tabs.length < 2, run: () => void closeOthers(path) },
-        'sep',
-        { label: 'Export the map for your phone…', run: () => void flushMap().then(() => p.onExport(MAP_TAB, '', 'phone')) },
+        ...(ON_WEB ? [] : ['sep' as const]),
+        ...(ON_WEB ? [] : [{ label: 'Export the map for your phone…', run: () => void flushMap().then(() => p.onExport(MAP_TAB, '', 'phone')) }]),
       ];
     const kind = isCanvas(path) ? 'flowchart' : 'note';
+    if (READ_ONLY)
+      return [
+        { label: 'Close', run: () => void close(path) },
+        { label: 'Close others', disabled: tabs.length < 2, run: () => void closeOthers(path) },
+      ];
     return [
       { label: 'Save', disabled: !t.dirty, run: () => void save(path, true) },
       { label: 'Rename…', run: () => void askPath({ title: `Rename ${basename(path)}`, action: 'Rename', path, edit: 'name', run: (to) => void p.onRename(path, to) }) },
@@ -615,6 +629,8 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
         },
       },
       'sep',
+      // Exports are written, and folders shown, by the app on a computer.
+      ...(ON_WEB ? [] : ([
       { label: 'Export as a web page…', disabled: isCanvas(path), run: () => p.onExport(path, textOnScreen(path), 'html') },
       { label: 'Export as PDF…', disabled: isCanvas(path), run: () => p.onExport(path, textOnScreen(path), 'pdf') },
       { label: 'Export for your phone…', disabled: isCanvas(path), run: () => p.onExport(path, textOnScreen(path), 'phone') },
@@ -622,6 +638,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       'sep',
       { label: 'Show in folder', run: () => void save(path).then(() => api.showInFolder(path)) },
       'sep',
+      ] as MenuItem[])),
       { label: 'Close', run: () => void close(path) },
       {
         label: 'Close others',
@@ -637,7 +654,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
           setConfirm({
             title: `Delete ${basename(path)}?`,
             lines: [
-              `This ${kind} goes to the Recycle Bin.`,
+              DELETED.goes(`This ${kind} ${ON_WEB ? 'is' : 'goes'}`),
               ...(links ? [`${links} link${links === 1 ? '' : 's'} in other notes will be left pointing at nothing.`] : []),
               ...(t.dirty ? ['It has changes that were never saved.'] : []),
             ],
@@ -651,7 +668,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
               }
               await close(path, true);
               p.onDeleted(path);
-              p.toast(`${basename(path)} is in the Recycle Bin`);
+              p.toast(DELETED.done(basename(path)));
             },
           });
         },
@@ -700,7 +717,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       x: r.left,
       y: r.bottom + 2,
       items: [
-        { label: 'Note', icon: 'note', hint: 'Ctrl+N', run: () => void newNote() },
+        { label: 'Note', icon: 'note', hint: ON_WEB ? undefined : 'Ctrl+N', run: () => void newNote() },
         { label: 'Flowchart', icon: 'flow', run: () => void newFlowchart() },
         { label: 'Map item', icon: 'pin', hint: 'place, area or route', run: () => { setMap({ editing: null }); openMapEditor(); p.onOpenMap(); } },
       ],
@@ -908,7 +925,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
   /** The formatting buttons: over a note, or over the notes of a map item. */
   const toolbar = (inItem = false) => (
     <div className="toolbar" style={{ display: activeIsFlow ? 'none' : undefined }}>
-      <select
+      {!READ_ONLY && <><select
         title={fmt.blocks && fmt.text ? 'Paragraph style' : `Paragraph style · not in a ${fmt.blocks ? 'code block' : 'table cell'}`}
         disabled={!fmt.blocks || !fmt.text}
         value={fmt.heading}
@@ -940,10 +957,10 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       </button>
       <div className="sep" />
       {tool('undo', 'Undo (Ctrl+Z)', editorUndo, false, !fmt.canUndo)}
-      {tool('redo', 'Redo (Ctrl+Y)', editorRedo, false, !fmt.canRedo)}
+      {tool('redo', 'Redo (Ctrl+Y)', editorRedo, false, !fmt.canRedo)}</>}
       <div className="spacer" />
       {!inItem && (
-        <button className={'pill' + (p.touring ? ' active' : '')} title="Step through this note's references (Ctrl+Shift+T)" onClick={p.onTour}>
+        <button className={'pill' + (p.touring ? ' active' : '')} title={`Step through this note's references${ON_WEB ? '' : ' (Ctrl+Shift+T)'}`} onClick={p.onTour}>
           <Icon name="presentation" /> Tour
         </button>
       )}
@@ -991,7 +1008,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
             {t.path === MAP_TAB && <Icon name="map" size={14} />}
             <span className="title">{t.path === MAP_TAB ? 'Map items' : basename(t.path)}</span>
             {t.conflict ? (
-              <span className="dot conflict" title="Changed outside Locus while you had unsaved changes: choose what to keep">!</span>
+              <span className="dot conflict" title={`Changed ${OUTSIDE} while you had unsaved changes: choose what to keep`}>!</span>
             ) : t.dirty ? (
               <span className="dot">●</span>
             ) : (
@@ -999,8 +1016,8 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
             )}
           </div>
         ))}
-        <button className="tab-add" title="Open a note or flowchart to edit (Ctrl+O)" onClick={p.onOpen}><Icon name="folderOpen" size={14} /> Open</button>
-        <button className="tab-add" title="New note, flowchart or map item (Ctrl+N makes a note)" aria-haspopup="menu" onClick={plusMenu}><Icon name="plus" size={14} /></button>
+        <button className="tab-add" title={`Open a note or flowchart${READ_ONLY ? '' : ' to edit'} (Ctrl+O)`} onClick={p.onOpen}><Icon name="folderOpen" size={14} /> Open</button>
+        {!READ_ONLY && <button className="tab-add" title={`New note, flowchart or map item${ON_WEB ? '' : ' (Ctrl+N makes a note)'}`} aria-haspopup="menu" onClick={plusMenu}><Icon name="plus" size={14} /></button>}
         <div className="spacer" />
         {activeIsFlow ? (
           <ZoomControl zoom={flowZoom} onZoom={(z) => flows.current.get(active!)?.handle?.setZoom(z)} label="Flowchart" />
@@ -1012,7 +1029,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       {conflictTab?.conflict && (
         <div className="notice danger conflict-notice">
           <div className="notice-body">
-            <div>{basename(conflictTab.path)} was changed outside Locus while you had unsaved changes.</div>
+            <div>{basename(conflictTab.path)} was changed {OUTSIDE} while you had unsaved changes.</div>
             <div className="notice-help">
               Saving is paused for this {isCanvas(conflictTab.path) ? 'flowchart' : 'note'}, so neither version is lost.{' '}
               {conflictTab.conflict === 'clean' && 'Merge keeps both sets of changes and saves. '}
@@ -1032,12 +1049,13 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
       {tabs.length === 0 && (
         <div className="empty">
           <h3>No note open</h3>
-          <div>Open a note or flowchart to edit, or start a new one.</div>
+          <div>{READ_ONLY ? 'Open a note or flowchart to read it.' : 'Open a note or flowchart to edit, or start a new one.'}</div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
             <button className="primary" onClick={p.onOpen}><Icon name="folderOpen" /> Open</button>
-            <button className="outline" onClick={() => void newNote()}><Icon name="plus" /> New note</button>
+            {!READ_ONLY && <><button className="outline" onClick={() => void newNote()}><Icon name="plus" /> New note</button>
             <button className="outline" onClick={() => void newFlowchart()}><Icon name="flow" /> New flowchart</button>
-            <button className="outline" onClick={() => { openMapEditor(); p.onOpenMap(); }}><Icon name="map" /> Map items</button>
+            <button className="outline" onClick={() => { openMapEditor(); p.onOpenMap(); }}><Icon name="map" /> Map items</button></>}
+            {READ_ONLY && <button className="outline" onClick={p.onOpenMap}><Icon name="map" /> Map</button>}
           </div>
           <div className="muted" style={{ fontSize: 12 }}>Ctrl+O to find a file by name</div>
         </div>
@@ -1049,6 +1067,7 @@ export const NotesPane = forwardRef<NotesHandle, Props>(function NotesPane(p, re
           <div key={t.id} className="flow-wrap" style={{ display: t.path === active ? 'flex' : 'none' }}>
             <FlowEditor
               initialText={fl.initialText}
+              readOnly={READ_ONLY}
               callbacks={p.callbacks(() => fl.path)}
               onChange={(text) => {
                 fl.text = text;

@@ -1,6 +1,6 @@
 // What the map on the right and the map item editor on the left share: the workspace's items, what
 // the map shows, and what is being edited. Changes are written to the items' files a moment later,
-// a field at a time (see updateMapItem in src/main/maps.ts).
+// a field at a time (see updateMapItem in src/core/mapfiles.ts).
 import { useSyncExternalStore } from 'react';
 import {
   allLabels,
@@ -21,7 +21,7 @@ import {
 } from '../../core/mapitem';
 import { parseDestination } from '../../core/link';
 import type { Citation, MapPlace } from '../../shared/api';
-import { api } from '../api';
+import { api, READ_ONLY } from '../api';
 
 /** The path the map's tabs go by, on both sides. It is a folder, so no file's tab can have it. */
 export const MAP_TAB = '/maps';
@@ -451,10 +451,14 @@ export const bridge: MapBridge = {
   openCitation: nothing, openFile: nothing, pickFile: async () => null, toast: nothing,
 };
 
+/** The map is only looked at: in an exported folder, or a website that only shows the workspace. */
+export const lookOnly = () => READ_ONLY || !!bridge.reading;
+
 /** Opens an item in the editor on the left, with the map showing it on the right. */
 export function editItem(id: string): void {
   const e = entryOf(id);
   if (!e) return;
+  if (lookOnly()) return void (bridge.openMap(), showTarget(targetOf(e), id));
   set({ editing: id, placing: null, target: targetOf(e), cleared: false, hidden: false });
   bridge.openEditor();
   bridge.openMap();

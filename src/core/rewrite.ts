@@ -1,7 +1,8 @@
 // Rewrites reference paths when files or notes move, so links keep working (link-format §6).
 import { formatDestination, parseDestination, resolvePath } from './link.ts';
 import { extractLinks } from './mdlinks.ts';
-import { isLabels, mapTarget } from './mapitem.ts';
+import { isCanvas, rewriteCanvas } from './canvas.ts';
+import { isLabels, isMapItem, mapTarget, rewriteItem } from './mapitem.ts';
 
 export interface PathChange {
   /** Root-relative path of a file or folder before the move. */
@@ -43,4 +44,11 @@ export function rewriteLinks(md: string, notePath: string, newNotePath: string, 
     count++;
   }
   return { text: out + md.slice(last), count };
+}
+
+/** A note, flowchart or map item as it reads once files have moved (it may be one of them). */
+export function followMoves(text: string, oldNote: string, newNote: string, changes: PathChange[]): { text: string; count: number } {
+  const md = (t: string) => rewriteLinks(t, oldNote, newNote, changes);
+  const r = isCanvas(newNote) ? rewriteCanvas(text, md) : isMapItem(newNote) ? rewriteItem(text, md, (p) => movedPath(p, changes)) : md(text);
+  return r ?? { text, count: 0 };
 }

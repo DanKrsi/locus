@@ -16,7 +16,7 @@ const SERVICES: MapServices = {
 export function mapServices(custom?: Partial<MapServices>): MapServices {
   let test: Partial<MapServices> = {};
   try {
-    test = JSON.parse(process.env.LOCUS_MAP_SERVICES ?? '{}');
+    test = JSON.parse((typeof process === 'undefined' ? undefined : process.env.LOCUS_MAP_SERVICES) ?? '{}');
   } catch {
     /* ignore */
   }

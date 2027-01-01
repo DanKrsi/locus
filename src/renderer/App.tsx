@@ -20,7 +20,7 @@ import type { Citation, NoteLinkUpdate, Settings, SharingInfo, SyncResult, Updat
 import { ConflictDialog, GitHubOpenDialog, ShareDialog } from './ShareDialogs';
 import { WorkspaceDialog, type RestoreRequest } from './WorkspaceDialog';
 import { movedPath } from '../core/rewrite';
-import { api, shortSha } from './api';
+import { api, held, ON_WEB, OUTSIDE, READ_ONLY, shortSha, type SaveState } from './api';
 import { DocsPane } from './docs/DocsPane';
 import { FileBrowser } from './FileBrowser';
 import { invalidateLatest, loadBytes, mimeFor } from './files';
@@ -63,7 +63,7 @@ interface Session {
 
 /** The note the demo workspace opens on. */
 const DEMO_NOTE = '/notes/Start here.md';
-const WAITING_NOTE = 'A note changed outside Locus while you had unsaved changes. Choose what to keep in the bar above it first.';
+const WAITING_NOTE = `A note was changed ${OUTSIDE} while you had unsaved changes. Choose what to keep in the bar above it first.`;
 
 /** One of the links a notice is about: named in the notice, and marked in the note. */
 interface NoticeLink {
@@ -388,6 +388,28 @@ export function App() {
     else showToast('Already up to date');
   };
 
+  // On the website, changes are sent by themselves: the header says how far they are.
+  const [saved, setSaved] = useState<SaveState | null>(null);
+  useEffect(() => {
+    if (READ_ONLY || !window.locusWeb) return;
+    window.locusWeb.onClash((paths) => setConflicts(paths));
+    let was = '';
+    return window.locusWeb.onSaveState((s) => {
+      setSaved(s);
+      if (was === 'saving' && s.state !== 'saving') void refreshVersions();
+      was = s.state;
+    });
+  }, []);
+  const sendNow = async () => {
+    await notes.current?.saveAll();
+    try {
+      const r = await api.sync();
+      if (r.conflicts.length) setConflicts(r.conflicts);
+    } catch (e) {
+      showToast(ipcError(e));
+    }
+  };
+
   const doSync = async () => {
     if (syncing) return;
     await notes.current?.saveAll();
@@ -549,7 +571,10 @@ export function App() {
     const onFocus = () => filesChangedRef.current();
     window.addEventListener('focus', onFocus);
     const events = (window as unknown as { locusEvents?: { onFilesChanged?(cb: (paths: string[]) => void): void } }).locusEvents;
-    events?.onFilesChanged?.(() => filesChangedRef.current());
+    events?.onFilesChanged?.(() => {
+      filesChangedRef.current();
+      if (ON_WEB) void refreshVersions();
+    });
     return () => window.removeEventListener('focus', onFocus);
   }, []);
 
@@ -825,7 +850,7 @@ export function App() {
         say({
           text: `${info.label || basename(map.path)} is no longer on the map.`,
           danger: true,
-          help: 'Its file was deleted from the maps folder. Restore it from the Recycle Bin and the link works again, or remove the link.',
+          help: `Its file was deleted from the maps folder. ${ON_WEB ? 'Bring it back from an older version with the Locus app' : 'Restore it from the Recycle Bin'} and the link works again, or remove the link.`,
         });
       return;
     }
@@ -991,7 +1016,7 @@ export function App() {
         },
         update: (i) => void updateOneLink(i, notePath()),
         redraw: (i) => void updateOneLink(i, notePath(), true),
-        editItem: (id) => editItem(id),
+        editItem: READ_ONLY ? undefined : (id) => editItem(id),
         edit: (i, view) => setEditing({ info: i, notePath: notePath(), view, initial: { path: resolvePath(i.ref, notePath()), rev: i.ref.rev, loc: i.ref.loc, quote: i.title } }),
       }),
   });
@@ -1201,6 +1226,7 @@ export function App() {
 
   /** Finds live links in the active note whose file was moved outside the app, and offers to fix them. */
   const checkMovedLinks = async () => {
+    if (READ_ONLY) return; // it offers to rewrite them
     const view = notes.current?.activeView();
     const notePath = notes.current?.activePath();
     if (!view || !notePath) return;
@@ -2276,43 +2302,48 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!live.current.ws) return;
+      const ctrl = held(e);
       // Keys typed in the Claude panel are the terminal's.
       if (e.target instanceof Element && e.target.closest('.claude-panel')) return;
       const k = e.key.toLowerCase();
       const zoomIn = e.key === '=' || e.key === '+' || e.code === 'NumpadAdd';
       const zoomOut = e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract';
-      if (e.ctrlKey && !e.altKey && (zoomIn || zoomOut)) {
+      if (ctrl && !e.altKey && (zoomIn || zoomOut)) {
         // Zoom the pane being worked in (Ctrl+0 stays "normal text" in notes; click the % to reset).
         e.preventDefault();
         zoomPane(paneOf(document.activeElement) ?? lastPane.current, zoomIn ? 1 : -1);
-      } else if (e.ctrlKey && e.shiftKey && k === 'l') {
+      } else if (READ_ONLY && ctrl && ((e.shiftKey && 'les'.includes(k)) || (e.altKey && k === 'l') || (!e.shiftKey && k === 'n'))) {
+        // Citing, saving and making notes: not while the workspace is only read.
+      } else if (ON_WEB && ctrl && e.shiftKey && k === 'h') {
+        // The workspace window isn't on the website yet.
+      } else if (ctrl && e.shiftKey && k === 'l') {
         e.preventDefault();
         void cite();
-      } else if (e.ctrlKey && e.shiftKey && k === 'e') {
+      } else if (ctrl && e.shiftKey && k === 'e') {
         e.preventDefault();
         void cite(undefined, true);
-      } else if (e.ctrlKey && e.altKey && k === 'l') {
+      } else if (ctrl && e.altKey && k === 'l') {
         e.preventDefault();
         openSectionLink();
       } else if (e.key === 'F1') {
         e.preventDefault();
         setShowShortcuts((s) => !s);
-      } else if (e.ctrlKey && !e.shiftKey && k === 'p') {
+      } else if (ctrl && !e.shiftKey && k === 'p') {
         e.preventDefault();
         openBrowser();
-      } else if (e.ctrlKey && !e.shiftKey && k === 'o') {
+      } else if (ctrl && !e.shiftKey && k === 'o') {
         e.preventDefault();
         openBrowser(undefined, 'notes');
-      } else if (e.ctrlKey && !e.shiftKey && k === 'n') {
+      } else if (ctrl && !e.shiftKey && k === 'n') {
         e.preventDefault();
         void notes.current?.newNote();
-      } else if (e.ctrlKey && e.shiftKey && k === 's') {
+      } else if (ctrl && e.shiftKey && k === 's') {
         e.preventDefault();
         void openSaveVersion();
-      } else if (e.ctrlKey && e.shiftKey && k === 'h') {
+      } else if (ctrl && e.shiftKey && k === 'h') {
         e.preventDefault();
         void openWorkspaceWindow();
-      } else if (e.ctrlKey && e.shiftKey && k === 't') {
+      } else if (ctrl && e.shiftKey && k === 't') {
         e.preventDefault();
         toggleTour();
       } else if (live.current.tour) {
@@ -2359,15 +2390,22 @@ export function App() {
         <span className="wordmark"><Logo /> Locus</span>
         {ws && (
           <>
-            <button className="no-drag ws-name" title={ws.root} onClick={() => void openWorkspace()}>
-              <Icon name="folder" /> {ws.name}
-            </button>
-            <div style={{ position: 'relative' }} className="no-drag">
+            {ON_WEB ? (
+              <span className="ws-name">{ws.name}</span>
+            ) : (
+              <button className="no-drag ws-name" title={ws.root} onClick={() => void openWorkspace()}>
+                <Icon name="folder" /> {ws.name}
+              </button>
+            )}
+            {READ_ONLY && <span className="badge muted" title="You can read everything and follow every link. Nothing can be changed from here.">Reading only</span>}
+            {ON_WEB && <button className="outline" title="Show the map" onClick={openMap}><Icon name="map" /> Map</button>}
+            {!READ_ONLY && <div style={{ position: 'relative' }} className="no-drag">
               <button className="outline" onClick={() => void openSaveVersion()} title={`${term(terminology, 'saveVersionHint')} (Ctrl+Shift+S)`}>
                 <Icon name="save" /> {term(terminology, 'saveVersion')}
               </button>
               {saveName !== null && <SaveVersionBox initial={saveName} terminology={terminology} onSave={doSaveVersion} onCancel={() => setSaveName(null)} />}
-            </div>
+            </div>}
+            {saved && <SavePill s={saved} onClick={() => void sendNow()} />}
             <SyncPill
               sharing={sharing}
               unshared={unsharedEdits}
@@ -2376,13 +2414,13 @@ export function App() {
               terminology={terminology}
               onSync={() => (conflicts ? setConflicts([...conflicts]) : void doSync())}
             />
-            <button className="outline" onClick={() => void openWorkspaceWindow()} title="See every file and version, compare them, and restore older ones (Ctrl+Shift+H)">
+            {!ON_WEB && <button className="outline" onClick={() => void openWorkspaceWindow()} title="See every file and version, compare them, and restore older ones (Ctrl+Shift+H)">
               <Icon name="layers" /> {term(terminology, 'workspace')}
-            </button>
+            </button>}
           </>
         )}
         <div className="spacer" />
-        {ws && (
+        {ws && !ON_WEB && (
           <button
             className={'outline claude-toggle' + (claudeOpen ? ' active' : '')}
             title={claudeOpen ? 'Hide the Claude panel (what runs in it keeps going)' : 'Claude Code in a panel on the right: it sees what you have open and selected'}
@@ -2400,6 +2438,10 @@ export function App() {
         </button>
         <button className="icon" title="Keyboard shortcuts (F1)" onClick={() => setShowShortcuts(true)}><Icon name="keyboard" /></button>
         <button className="icon" title="Settings" onClick={() => setShowSettings(true)}><Icon name="settings" /></button>
+        {ON_WEB && <button className="outline" title={`Signed in as ${window.locusWeb!.name}`} onClick={async () => {
+          if ((await notes.current?.saveAll()) === false) return showToast(WAITING_NOTE);
+          await window.locusWeb!.signOut().catch((e) => showToast(ipcError(e)));
+        }}>Sign out</button>}
       </div>
 
       {busy && (
@@ -2729,7 +2771,7 @@ export function App() {
           }}
           onClose={() => setBrowser(false)}
           onHistory={
-            browserSide === 'documents'
+            browserSide === 'documents' && !ON_WEB
               ? () => {
                   setBrowser(false);
                   void openWorkspaceWindow(browserRev);
@@ -2824,6 +2866,21 @@ export function App() {
       {claudeDialog && <ClaudeDialog first={claudeDialog === 'first'} onClose={() => setClaudeDialog(null)} />}
       {toast && <div key={toast.id} className="toast">{toast.text}</div>}
     </div>
+  );
+}
+
+/** The website's word on whether what was changed here has reached everyone. */
+function SavePill({ s, onClick }: { s: SaveState; onClick(): void }) {
+  const [label, title, icon] =
+    s.state === 'saved' ? ['Saved', 'Everything you changed is in the shared workspace', 'check' as const]
+    : s.state === 'saving' ? ['Saving…', 'Sending your changes to the shared workspace', 'sync' as const]
+    : s.state === 'waiting' ? ['Saving soon', 'Kept in this browser, and sent to the shared workspace in a few seconds. Click to send it now.', 'sync' as const]
+    : s.state === 'clash' ? [`${s.files === 1 ? '1 file needs' : `${s.files} files need`} your choice`, 'You and someone else changed the same part. Click to see both and choose; your version stays in this browser until then.', 'sync' as const]
+    : ['Not sent yet', `${'why' in s ? s.why : ''} Your changes are kept in this browser and sent when it works. Click to try now.`, 'sync' as const];
+  return (
+    <button className={`sync-pill save-${s.state}`} title={title} aria-live="polite" disabled={s.state === 'saving'} onClick={onClick}>
+      <Icon name={icon} size={14} /> {label}
+    </button>
   );
 }
 
@@ -3034,7 +3091,7 @@ function SettingsDialog({
                 [
                   ['light', 'Light', 'sun'],
                   ['dark', 'Dark', 'moon'],
-                  ['system', 'Match Windows', 'monitor'],
+                  ['system', ON_WEB ? 'Match this device' : 'Match Windows', 'monitor'],
                 ] as const
               ).map(([value, label, icon]) => (
                 <button
@@ -3060,16 +3117,16 @@ function SettingsDialog({
               ))}
             </div>
           </section>
-          <section>
+          {!ON_WEB && <section>
             <label style={{ display: 'flex', gap: 8 }}>
               <input type="checkbox" checked={settings.autosave} onChange={(e) => onChange({ autosave: e.target.checked })} />
               <span>Autosave notes <span className="muted">· saves a moment after you stop typing</span></span>
             </label>
-          </section>
+          </section>}
           <section>
             <div style={{ fontWeight: 600, marginBottom: 6 }}>Motion</div>
             <div className="segmented" role="radiogroup" aria-label="Motion">
-              {([['system', 'Match Windows'], ['full', 'Full'], ['reduced', 'Reduced']] as const).map(([value, label]) => (
+              {([['system', ON_WEB ? 'Match this device' : 'Match Windows'], ['full', 'Full'], ['reduced', 'Reduced']] as const).map(([value, label]) => (
                 <button key={value} role="radio" aria-checked={(settings.motion ?? 'system') === value} className={(settings.motion ?? 'system') === value ? 'on' : ''} onClick={() => onChange({ motion: value })}>
                   {label}
                 </button>
@@ -3083,7 +3140,7 @@ function SettingsDialog({
             <TabLimit label="Editor (notes and flowcharts)" value={settings.editorTabLimit ?? 0} onChange={(n) => onChange({ editorTabLimit: n })} />
             <TabLimit label="Viewer (documents)" value={settings.viewerTabLimit ?? 0} onChange={(n) => onChange({ viewerTabLimit: n })} />
           </section>
-          <section>
+          {!ON_WEB && <><section>
             <div style={{ fontWeight: 600, marginBottom: 6 }}>Demo workspace</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span className="muted" style={{ flex: 1 }}>A small workspace that shows every kind of link, in a folder of your choosing. Yours is untouched.</span>
@@ -3116,7 +3173,7 @@ function SettingsDialog({
                 </button>
               )}
             </div>
-          </section>
+          </section></>}
         </div>
         <div className="dialog-foot"><button className="primary" onClick={onClose}>Done</button></div>
       </div>

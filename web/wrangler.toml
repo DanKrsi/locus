@@ -1,0 +1,5 @@
+# Locus in a browser, on Cloudflare Pages. See web/README.md.
+# What it shows is set with secrets (REPO, GITHUB_TOKEN, PEOPLE), never here: this file is public.
+name = "locus-trips"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-11-01"

@@ -327,12 +327,23 @@ async function untracked(dir: string): Promise<FileChange[]> {
 /** Changes from a version to the working folder, including new untracked files. */
 export async function changesSince(dir: string, rev: string): Promise<FileChange[]> {
   const out = await git(dir, ['diff', '--name-status', '-M', '-z', rev, '--']);
-  const changes = parseNameStatus(out);
+  const tracked = parseNameStatus(out);
   const fresh = await untracked(dir);
   // A file deleted in one version and made again since is not tracked, so it comes up twice, as
   // gone and as new: it was there then and is there now.
   const again = new Set(fresh.map((c) => c.path));
-  const both = new Set(changes.filter((c) => c.kind === 'deleted' && again.has(c.path)).map((c) => c.path));
+  const both = new Set<string>();
+  const changes: FileChange[] = [];
+  for (const c of tracked) {
+    // Moved away, with a file under the old name again: that one is the one it had, the other is new.
+    if (c.kind === 'renamed' && c.from && again.has(c.from)) {
+      both.add(c.from);
+      changes.push({ path: c.from, kind: 'deleted' }, { path: c.path, kind: 'added' });
+      continue;
+    }
+    if (c.kind === 'deleted' && again.has(c.path)) both.add(c.path);
+    changes.push(c);
+  }
   const differ = new Set<string>();
   for (const p of both) if (await changedSince(dir, p, rev)) differ.add(p);
   return [
@@ -350,6 +361,16 @@ export async function idIn(dir: string, path: string, rev?: string): Promise<str
   return (rev ? readBlob(dir, path, rev) : fs.readFile(join(dir, gp(path)))).then((b) => readNoteId(path, b.toString('utf8')), () => undefined);
 }
 
+/** The same for many at once: starting git for each takes seconds over a few dozen. */
+async function idsIn(dir: string, paths: string[], rev?: string): Promise<Map<string, string | undefined>> {
+  const ids = new Map<string, string | undefined>();
+  const carry = paths.filter(carriesId);
+  if (!carry.length) return ids;
+  if (rev) await readBlobs(dir, rev, carry, async (path, data) => void ids.set(path, data ? readNoteId(path, data.toString('utf8')) : undefined));
+  else await Promise.all(carry.map(async (path) => ids.set(path, await idIn(dir, path))));
+  return ids;
+}
+
 /**
  * Changes from one version to another, or to the files as they are now. Git takes a deleted file
  * and a new one that look alike for a rename, and map items all look alike: where both carry an
@@ -358,9 +379,11 @@ export async function idIn(dir: string, path: string, rev?: string): Promise<str
 export async function changesBetween(dir: string, from: string, to?: string): Promise<FileChange[]> {
   const changes = to ? parseNameStatus(await git(dir, ['diff', '--name-status', '-M', '-z', from, to, '--'])) : await changesSince(dir, from);
   const out: FileChange[] = [];
+  const moved = changes.filter((c) => c.kind === 'renamed' && c.from && (carriesId(c.from) || carriesId(c.path)));
+  const [before, after] = await Promise.all([idsIn(dir, moved.map((c) => c.from!), from), idsIn(dir, moved.map((c) => c.path), to)]);
   for (const c of changes) {
     if (c.kind === 'renamed' && c.from && (carriesId(c.from) || carriesId(c.path))) {
-      const [was, is] = await Promise.all([idIn(dir, c.from, from), idIn(dir, c.path, to)]);
+      const [was, is] = [before.get(c.from), after.get(c.path)];
       if (was !== is || (!was && (isMapItem(c.path) || isCanvas(c.path)))) {
         out.push({ path: c.from, kind: 'deleted' }, { path: c.path, kind: 'added' });
         continue;

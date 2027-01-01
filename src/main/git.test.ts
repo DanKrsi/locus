@@ -164,6 +164,18 @@ test('map items that look alike are not taken for a rename; a renamed note keeps
     await commitAll(dir, 'gone');
     await writeFile(join(dir, 'notes', 'plan.md'), 'again\n');
     assert.deepEqual((await changesBetween(dir, first)).filter((c) => c.path === '/notes/plan.md'), [{ path: '/notes/plan.md', kind: 'modified' }]);
+    // Moved away, with a copy put back where it was: not "not in that version".
+    await writeFile(join(dir, 'notes', 'draft.md'), 'a\nb\nc\nd\n');
+    const d = (await commitAll(dir, 'draft'))!;
+    await mkdir(join(dir, 'archive'));
+    await rename(join(dir, 'notes', 'draft.md'), join(dir, 'archive', 'draft.md'));
+    await commitAll(dir, 'archived');
+    await writeFile(join(dir, 'notes', 'draft.md'), 'a\nb\nc\nd\n');
+    const drafts = async () => (await changesBetween(dir, d)).filter((c) => c.path.endsWith('draft.md'));
+    assert.deepEqual(await drafts(), [{ path: '/archive/draft.md', kind: 'added' }]);
+    await writeFile(join(dir, 'notes', 'draft.md'), 'edited\n');
+    assert.deepEqual((await drafts()).find((c) => c.path === '/notes/draft.md'), { path: '/notes/draft.md', kind: 'modified' });
+    assert.deepEqual(await planRestore(dir, d, ['/notes/draft.md']), { changed: [{ path: '/notes/draft.md', from: '/notes/draft.md' }], back: [], extra: [] });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -5,18 +5,18 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Api, Settings, WorkspaceInfo } from '../shared/api';
-import { API_METHODS } from '../shared/api';
+import { API_METHODS, DEFAULT_SETTINGS } from '../shared/api';
 import * as git from './git';
 import { parseDestination, resolvePath } from '../core/link';
-import { extractLinks } from '../core/mdlinks';
-import { movedPath, rewriteLinks } from '../core/rewrite';
-import { canvasLinks, isCanvas, rewriteCanvas } from '../core/canvas';
+import { citationsOf } from '../core/citations';
+import { followMoves, movedPath } from '../core/rewrite';
+import { isCanvas, rewriteCanvas } from '../core/canvas';
 import { claudeStatus, connectClaude, refreshClaude, removeClaude, restartClaudeDesktop } from './claude';
 import { mapLines } from '../core/remap';
 import { updateLinks } from '../core/upkeep';
 import { addNoteId, newNoteId, readNoteId } from '../core/noteid';
-import { around, isMapItem, itemLinks, mapTarget, rewriteItem } from '../core/mapitem';
-import * as maps from './maps';
+import { isMapItem, rewriteItem } from '../core/mapitem';
+import * as maps from '../core/mapfiles';
 import * as geo from '../core/mapservices';
 import { phonePage } from '../core/phone';
 import { splitNoteId } from '../core/noteid';
@@ -81,22 +81,6 @@ async function serveFile(req: Request): Promise<Response> {
 }
 
 // ---------- Settings ----------
-
-const DEFAULT_SETTINGS: Settings = {
-  terminology: 'simple',
-  theme: 'forest',
-  dark: 'system',
-  recentWorkspaces: [],
-  splitRatio: 0.5,
-  autosave: true,
-  motion: 'system',
-  noteZoom: 1,
-  docZoom: 1,
-  // A week of work otherwise leaves every document ever opened loaded in the background. The
-  // tab looked at longest ago is closed, and reopening it is a click; no limit is still a choice.
-  editorTabLimit: 12,
-  viewerTabLimit: 8,
-};
 
 const settingsFile = () => join(app.getPath('userData'), 'settings.json');
 
@@ -257,22 +241,7 @@ async function citationsIn(note: string): Promise<Citation[]> {
   const cached = citationCache.get(key);
   if (cached && cached.mtime === st.mtimeMs) return cached.cites;
   const md = await fs.readFile(full, 'utf8');
-  const cites: Citation[] = [];
-  // In a flowchart, a citation's line is the line of the box that holds it.
-  const links = isCanvas(note)
-    ? canvasLinks(md).map((l) => ({ ...l, line: l.nodeLine }))
-    : isMapItem(note)
-      ? itemLinks(md).map((l) => ({ ...l, line: l.noteLine }))
-      : extractLinks(md);
-  const lines = md.split(/\r?\n/);
-  for (const link of links) {
-    const ref = parseDestination(link.dest);
-    if (!ref || ref.pathKind === 'web' || ref.pathKind === 'external' || !ref.path) continue;
-    const cite: Citation = { note, line: link.line, label: link.label, path: resolvePath(ref, note), dest: link.dest, quote: link.title };
-    // The map's cards show the words around each citation.
-    if (mapTarget(ref, note)) Object.assign(cite, around(note, lines, link.line));
-    cites.push(cite);
-  }
+  const cites = citationsOf(note, md);
   citationCache.set(key, { mtime: st.mtimeMs, cites });
   return cites;
 }
@@ -359,10 +328,15 @@ async function documentsFolder(name: string): Promise<string> {
 
 const mapFiles: maps.MapFiles = {
   root: () => ws().root,
-  abs,
   list: () => git.listWorking(ws().root),
-  ours: oursWith,
-  moved: ours,
+  exists: (path) => exists(abs(path)),
+  stamp: (path) => fs.stat(abs(path)).then((st) => `${st.size}:${st.mtimeMs}`, () => null),
+  read: (path) => fs.readFile(abs(path), 'utf8'),
+  write: (path, text) => api.writeText(path, text),
+  move: async (from, to) => {
+    ours(from, to);
+    await fs.rename(abs(from), abs(to));
+  },
   version: (paths, what) => git.autoVersion(ws().root, paths, ws().managed, `${git.AUTO_PREFIX} (${what})`),
 };
 
@@ -566,11 +540,7 @@ const api: Api = {
       const newNote = movedPath(oldNote, change) ?? oldNote;
       const file = abs(newNote);
       const text = await fs.readFile(file, 'utf8');
-      const r = isCanvas(newNote)
-        ? (rewriteCanvas(text, (md) => rewriteLinks(md, oldNote, newNote, change)) ?? { text, count: 0 })
-        : isMapItem(newNote)
-          ? (rewriteItem(text, (md) => rewriteLinks(md, oldNote, newNote, change), (p) => movedPath(p, change)) ?? { text, count: 0 })
-        : rewriteLinks(text, oldNote, newNote, change);
+      const r = followMoves(text, oldNote, newNote, change);
       if (!r.count) continue;
       ours(newNote);
       await fs.writeFile(file, r.text, 'utf8');

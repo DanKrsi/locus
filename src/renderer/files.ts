@@ -1,6 +1,6 @@
 // Loads file bytes (working copy, a past version, or an external file) with a small cache,
 // so viewers and hover-card previews share one read.
-import { api } from './api';
+import { api, ON_WEB } from './api';
 import { hasBom, readText } from '../core/text';
 
 export interface FileSource {
@@ -34,16 +34,52 @@ const REPORT_FROM = 4 * 1024 * 1024;
 let token: Promise<string> | null = null;
 
 /**
- * The file as it is now, streamed from the main process (locus-file: URLs), so a large one reports
- * its progress as it arrives: read from disk (or downloaded by OneDrive) and handed to the window.
+ * A picture or file picked from this device, ready for the workspace. iPhones and Macs keep photos
+ * as HEIC, which only Safari shows: there it is turned into a JPEG; elsewhere it says what to do.
  */
-async function streamBytes(src: FileSource): Promise<Uint8Array> {
+export async function picked(file: File): Promise<{ name: string; bytes: Uint8Array }> {
+  if (!/\.hei[cf]$/i.test(file.name) && !/hei[cf]/.test(file.type)) return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+  const jpeg = await createImageBitmap(file)
+    .then(async (b) => {
+      const c = document.createElement('canvas');
+      c.width = b.width;
+      c.height = b.height;
+      c.getContext('2d')!.drawImage(b, 0, 0);
+      return new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.9));
+    })
+    .catch(() => null);
+  if (!jpeg) throw new Error("This photo is in Apple's HEIC format, which can't be shown here. Export it as a JPEG first.");
+  return { name: file.name.replace(/\.hei[cf]$/i, '') + '.jpg', bytes: new Uint8Array(await jpeg.arrayBuffer()) };
+}
+
+/** A name for it that every computer takes and that isn't taken yet, in `folder` ("/images"). */
+export async function freeName(folder: string, name: string): Promise<string> {
+  const clean = name.replace(/[<>:"/\\|?*#%\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+|[. ]+$/g, '') || 'file';
+  const dot = clean.lastIndexOf('.');
+  const [base, ext] = dot > 0 ? [clean.slice(0, dot).trim(), clean.slice(dot)] : [clean, ''];
+  let path = `${folder}/${base}${ext}`;
+  for (let n = 2; await api.exists(path); n++) path = `${folder}/${base} ${n}${ext}`;
+  return path;
+}
+
+async function fromDisk(src: FileSource): Promise<Response> {
   token ??= api.fileToken();
   const t = await token.catch((e) => {
     token = null;
     throw e;
   });
-  const res = await fetch(`locus-file://file/?${new URLSearchParams({ p: src.path, ext: src.external ? '1' : '0', t })}`);
+  return fetch(`locus-file://file/?${new URLSearchParams({ p: src.path, ext: src.external ? '1' : '0', t })}`);
+}
+
+const fromWebsite = async (src: FileSource): Promise<Response> =>
+  src.external ? new Response((await api.readExternal(src.path)) as BodyInit) : window.locusWeb!.file(src.path);
+
+/**
+ * The file as it is now, streamed from the main process (locus-file: URLs), so a large one reports
+ * its progress as it arrives: read from disk (or downloaded by OneDrive) and handed to the window.
+ */
+async function streamBytes(src: FileSource): Promise<Uint8Array> {
+  const res = await (ON_WEB ? fromWebsite(src) : fromDisk(src));
   if (!res.ok) throw new Error(await res.text());
   const key = sourceKey(src);
   const stamp = res.headers.get('x-stamp');

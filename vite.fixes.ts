@@ -15,3 +15,12 @@ export function libraryFixes(): Plugin {
     },
   };
 }
+
+/**
+ * For pages opened in whatever browser someone has: the PDF reader's build that brings along what
+ * the browser lacks. The usual one leaves the words out of some PDFs in all but the newest browsers.
+ */
+export const anyBrowserPdf = [
+  { find: /^pdfjs-dist$/, replacement: 'pdfjs-dist/legacy/build/pdf.mjs' },
+  { find: /^pdfjs-dist\/build\//, replacement: 'pdfjs-dist/legacy/build/' },
+];

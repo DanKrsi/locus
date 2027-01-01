@@ -200,6 +200,22 @@ export interface Settings {
   mapServices?: Partial<MapServices>;
 }
 
+export const DEFAULT_SETTINGS: Settings = {
+  terminology: 'simple',
+  theme: 'forest',
+  dark: 'system',
+  recentWorkspaces: [],
+  splitRatio: 0.5,
+  autosave: true,
+  motion: 'system',
+  noteZoom: 1,
+  docZoom: 1,
+  // A week of work otherwise leaves every document ever opened loaded in the background. The
+  // tab looked at longest ago is closed, and reopening it is a click; no limit is still a choice.
+  editorTabLimit: 12,
+  viewerTabLimit: 8,
+};
+
 /** Claude apps on this computer and the Locus tools installed in them. */
 export interface ClaudeStatus {
   code: { found: boolean; current: string; installed?: { version: string; source: 'app' | 'marketplace' } };

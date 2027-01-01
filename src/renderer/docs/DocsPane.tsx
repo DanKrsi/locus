@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { basename, isLegacyOffice, parseDestination, type FileKind, type Location } from '../../core/link';
 import type { Citation, Terminology, Version } from '../../shared/api';
-import { api } from '../api';
+import { api, ON_WEB, READ_ONLY } from '../api';
 import { decodeText, loadBytes } from '../files';
 import { Icon, kindIcon } from '../icons';
 import { LATEST, type DocTab } from '../model';
@@ -131,7 +131,9 @@ export function DocsPane(p: Props) {
                 items: [
                   ...(t.path === MAP_TAB ? [] : ([
                   { label: 'Copy path', run: () => void api.copyText(t.external ? t.path : t.path.slice(1)) },
-                  { label: 'Show in folder', disabled: !!t.rev, run: () => void api.showInFolder(t.path) },
+                  ON_WEB
+                    ? { label: 'Download', disabled: !!t.rev || t.external, run: () => void api.openExternally(t.path) }
+                    : { label: 'Show in folder', disabled: !!t.rev, run: () => void api.showInFolder(t.path) },
                   'sep',
                   ] as MenuItem[])),
                   { label: 'Close', run: () => p.onClose(t.id) },
@@ -391,7 +393,7 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
           {head}
           <div className="compare-split">
             <div className="side">
-              <CiteModeContext.Provider value={{ mode: p.citeMode, setMode: p.onCiteMode, pinnedOnly: true, hidden: tab.review, onEmbed: () => p.onCite(leftTab, true) }}>
+              <CiteModeContext.Provider value={{ mode: p.citeMode, setMode: p.onCiteMode, pinnedOnly: true, hidden: tab.review || READ_ONLY, onEmbed: () => p.onCite(leftTab, true) }}>
               <ViewerBody
                 kind={tab.kind}
                 path={tab.path}
@@ -435,7 +437,7 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
         reveal={tab.reveal}
         onPlace={onPlace}
         noteCallbacks={p.noteCallbacks(tab.path)}
-        onEdit={!tab.rev && !tab.external ? () => p.onEditInNotes(tab.path) : undefined}
+        onEdit={!READ_ONLY && !tab.rev && !tab.external ? () => p.onEditInNotes(tab.path) : undefined}
         marks={marks}
         onMark={onMark}
         onCite={() => p.onCite(tab)}
@@ -460,7 +462,7 @@ function DocView({ tab, visible, hop, ...p }: Props & { tab: DocTab; visible: bo
           </span>
         </div>
       )}
-      <CiteModeContext.Provider value={{ mode: p.citeMode, setMode: p.onCiteMode, pinnedOnly: !!tab.rev, hidden: tab.review || isItem, onEmbed: () => p.onCite(tab, true) }}>{body}</CiteModeContext.Provider>
+      <CiteModeContext.Provider value={{ mode: p.citeMode, setMode: p.onCiteMode, pinnedOnly: !!tab.rev, hidden: tab.review || isItem || READ_ONLY, onEmbed: () => p.onCite(tab, true) }}>{body}</CiteModeContext.Provider>
       {strip}
     </div>
   );
@@ -607,7 +609,7 @@ function VersionStrip({
           <Icon name="compare" size={12} /> Compare
         </button>
       )}
-      {tab.rev && !tab.compare && (
+      {tab.rev && !tab.compare && !ON_WEB && (
         <button
           className="strip-btn"
           title="Put the file back as it was in this version, as an unsaved change"

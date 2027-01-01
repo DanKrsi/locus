@@ -11,7 +11,7 @@ import { api } from '../api';
 import { Icon, iconSvg } from '../icons';
 import { Badge, CitedIn, Picture, itemIcon } from './parts';
 import {
-  addLabel, addStop, askLabel, bridge, createItem, editItem, entryOf, frame, hideUnreadable, mapState, mapView, offeredLabels, placeAt, renameItem, setMap, showTarget,
+  addLabel, addStop, askLabel, bridge, createItem, editItem, entryOf, frame, hideUnreadable, lookOnly, mapState, mapView, offeredLabels, placeAt, renameItem, setMap, showTarget,
   shown, startItem, targetOf, updateItem, useMap, type Scope,
 } from './store';
 
@@ -77,7 +77,7 @@ export default function MapView({ visible }: { visible: boolean }) {
       cardRef.current(hit ? { id: String(hit.properties.id), at } : null);
     });
     map.on('contextmenu', (e) => {
-      if (bridge.reading) return;
+      if (lookOnly()) return;
       cardRef.current(null);
       setMenu([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]);
     });
@@ -136,7 +136,7 @@ export default function MapView({ visible }: { visible: boolean }) {
           const mine = entryOf(e.id);
           if (!mine) return;
           if (now.placing?.kind === 'stop') return void addStop(now.placing.id, { entry: mine });
-          if (!bridge.reading && (ev.ctrlKey || ev.shiftKey || ev.metaKey)) {
+          if (!lookOnly() && (ev.ctrlKey || ev.shiftKey || ev.metaKey)) {
             cardRef.current(null);
             return setMap({ selected: now.selected.includes(e.id) ? now.selected.filter((x) => x !== e.id) : [...now.selected, e.id] });
           }
@@ -276,7 +276,7 @@ export default function MapView({ visible }: { visible: boolean }) {
     <>
       <div className="toolbar map-bar">
         <SearchBox map={mapRef} />
-        {!bridge.reading && <button className="cite" title="Put a link to what is shown into your note" onClick={citeThis}><Icon name="quote" /> Cite this</button>}
+        {!lookOnly() && <button className="cite" title="Put a link to what is shown into your note" onClick={citeThis}><Icon name="quote" /> Cite this</button>}
       </div>
       {s.placing && (
         <div className="map-hint">
@@ -380,7 +380,7 @@ export default function MapView({ visible }: { visible: boolean }) {
               )}
               {s.labels.length > 0 && (
                 <div className="row-buttons">
-                  {!bridge.reading && <button className="cite" disabled={!withLabels.length} onClick={() => bridge.cite({ labels: s.labels, mode: s.mode })}>
+                  {!lookOnly() && <button className="cite" disabled={!withLabels.length} onClick={() => bridge.cite({ labels: s.labels, mode: s.mode })}>
                     <Icon name="quote" /> {withLabels.length === 1 ? 'Cite this 1 item' : `Cite these ${withLabels.length} items`}
                   </button>}
                   <button onClick={() => setView({ labels: [] })}>Clear</button>
@@ -653,8 +653,8 @@ function ItemCard({ entry, sized, onPicture, onClose }: { entry: MapEntry; sized
       <div className="lab">Cited in</div>
       <CitedIn state={s} entry={entry} />
       <div className="row-buttons">
-        {!bridge.reading && <button className="cite" onClick={() => bridge.cite(targetOf(entry))}><Icon name="quote" size={14} /> Cite in note</button>}
-        {!bridge.reading && <button className="outline" onClick={() => editItem(entry.id)}><Icon name="edit" size={14} /> Edit</button>}
+        {!lookOnly() && <button className="cite" onClick={() => bridge.cite(targetOf(entry))}><Icon name="quote" size={14} /> Cite in note</button>}
+        {!lookOnly() && <button className="outline" onClick={() => editItem(entry.id)}><Icon name="edit" size={14} /> Edit</button>}
         {url && <button className="outline" title="Open it in Google Maps, in your browser" onClick={() => window.open(url, '_blank')}><Icon name="external" size={14} /> Google Maps</button>}
       </div>
     </div>
@@ -719,10 +719,10 @@ function SearchBox({ map }: { map: React.RefObject<maplibregl.Map | null> }) {
   const search = async () => {
     const text = q.trim();
     if (!text) return;
-    const mine = s.entries.filter((e) => e.item.name.toLowerCase().includes(text.toLowerCase())).slice(0, bridge.reading ? 50 : 6);
+    const mine = s.entries.filter((e) => e.item.name.toLowerCase().includes(text.toLowerCase())).slice(0, lookOnly() ? 50 : 6);
     const n = ++turn.current;
     // In an exported folder, the search is for what is on its map.
-    if (bridge.reading) return setFound({ mine, web: [] });
+    if (lookOnly()) return setFound({ mine, web: [] });
     setFound({ mine, web: null });
     const near = map.current && map.current.getZoom() > 4 ? (map.current.getCenter().toArray() as LngLat) : undefined;
     const web = await api.mapSearch(text, near).catch(() => null);
@@ -784,7 +784,7 @@ function SearchBox({ map }: { map: React.RefObject<maplibregl.Map | null> }) {
         type="text"
         value={q}
         aria-label="Search for a place"
-        placeholder={bridge.reading ? 'Find something on this map, then press Enter' : forArea ? 'Search for a region to use its border, then press Enter' : 'Search for a place, then press Enter'}
+        placeholder={lookOnly() ? 'Find something on this map, then press Enter' : forArea ? 'Search for a region to use its border, then press Enter' : 'Search for a place, then press Enter'}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') void search();
@@ -794,7 +794,7 @@ function SearchBox({ map }: { map: React.RefObject<maplibregl.Map | null> }) {
       {found && (
         <div className="popover map-results">
           {found.mine.map((e) => (
-            <button key={e.id} className="menu-item" onClick={() => chooseMine(e)}><Badge item={e.item} /> {e.item.name}{!bridge.reading && <span className="sub">yours</span>}</button>
+            <button key={e.id} className="menu-item" onClick={() => chooseMine(e)}><Badge item={e.item} /> {e.item.name}{!lookOnly() && <span className="sub">yours</span>}</button>
           ))}
           {found.web?.map((p, i) => (
             <div key={i} className="map-result">
@@ -809,7 +809,7 @@ function SearchBox({ map }: { map: React.RefObject<maplibregl.Map | null> }) {
           ))}
           {!found.web && <div className="muted map-result-note">Searching OpenStreetMap…</div>}
           {found.failed && <div className="muted map-result-note">Places couldn't be searched. Check your internet connection, then press Enter again.</div>}
-          {found.web && !found.failed && !found.web.length && !found.mine.length && <div className="muted map-result-note">{bridge.reading ? 'Nothing on this map has that name.' : 'No places found. Try a shorter name, or add the city.'}</div>}
+          {found.web && !found.failed && !found.web.length && !found.mine.length && <div className="muted map-result-note">{lookOnly() ? 'Nothing on this map has that name.' : 'No places found. Try a shorter name, or add the city.'}</div>}
         </div>
       )}
     </div>

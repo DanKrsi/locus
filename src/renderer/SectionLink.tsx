@@ -2,7 +2,7 @@
 // other note, filtered as you type. Enter inserts the link at the cursor.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { basename, dirname, headings, type Heading } from '../core/link';
-import { api } from './api';
+import { api, ON_WEB } from './api';
 import { Icon } from './icons';
 
 interface Props {
@@ -129,6 +129,11 @@ const KEYS: [string, string][] = [
   ['This list', 'F1'],
 ];
 
+/** On the website: without the keys browsers keep for themselves, and as a Mac names them on a Mac. */
+const NOT_ON_WEB = ['New note', 'Workspace files and versions', 'Tour mode', 'Table'];
+const mac = ON_WEB && /Mac/.test(navigator.platform);
+const SHOWN = ON_WEB ? KEYS.filter(([what]) => !NOT_ON_WEB.includes(what)) : KEYS;
+
 export function Shortcuts({ onClose }: { onClose(): void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => (e.key === 'Escape' || e.key === 'F1') && onClose();
@@ -142,10 +147,10 @@ export function Shortcuts({ onClose }: { onClose(): void }) {
         <div className="dialog-body">
           <table className="shortcuts">
             <tbody>
-              {KEYS.map(([what, keys]) => (
+              {SHOWN.map(([what, keys]) => (
                 <tr key={what}>
                   <td>{what}</td>
-                  <td><kbd>{keys}</kbd></td>
+                  <td><kbd>{mac ? keys.replace(/Ctrl/g, '⌘').replace(/Alt/g, '⌥') : keys}</kbd></td>
                 </tr>
               ))}
             </tbody>

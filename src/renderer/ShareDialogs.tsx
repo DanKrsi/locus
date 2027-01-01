@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { basename, fileKind } from '../core/link';
 import type { GitHubAccount, Invitation, Person, RepoSummary, SharingInfo, SyncResult, Terminology, WorkspaceInfo } from '../shared/api';
-import { api } from './api';
+import { api, ON_WEB } from './api';
 import { decodeText } from './files';
 import { Icon } from './icons';
 import { longDate, term } from './terms';
@@ -306,7 +306,7 @@ export function ConflictDialog({
       foot={
         <>
           <button className="outline" style={{ marginRight: 'auto' }} onClick={onCancel}>
-            {terminology === 'git' ? 'Abort merge' : 'Stop and keep things as they were'}
+            {ON_WEB ? 'Decide later' : terminology === 'git' ? 'Abort merge' : 'Stop and keep things as they were'}
           </button>
           <button className="outline" onClick={() => void choose('mine')}>Keep mine</button>
           <button className="outline" onClick={() => void choose('theirs')}>Keep theirs</button>

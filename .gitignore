@@ -22,3 +22,9 @@ test-output-pdf-jump/
 test-output-git/
 test-output-versions/
 test-output-export-map/
+# Locus in a browser
+.wrangler/
+.dev.vars
+test-output-web/
+web/invitations.txt
+test-output-web-edit/

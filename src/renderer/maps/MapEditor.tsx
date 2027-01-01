@@ -7,7 +7,8 @@ import {
   MAP_COLORS, MAP_ICONS, TRAVEL_MODES, allLabels, byTime, kmText, minutesText, parseMinutes, routeText, stopName, whenText,
   type Leg, type MapEntry, type TravelMode,
 } from '../../core/mapitem';
-import { api } from '../api';
+import { api, DELETED, ON_WEB } from '../api';
+import { freeName, picked } from '../files';
 import { Icon } from '../icons';
 import { ConfirmDialog, ContextMenu, type ConfirmRequest, type MenuState } from '../menus';
 import { createNoteEditor, docText, type NoteEditorOptions } from '../notes/editor';
@@ -96,7 +97,7 @@ function ItemList() {
       title: going.length === 1 ? `Delete ${names[0]}?` : `Delete ${going.length} items?`,
       lines: [
         ...(names.length > 1 ? [names.slice(0, 8).join(', ') + (names.length > 8 ? ` and ${names.length - 8} more` : '')] : []),
-        `${names.length === 1 ? 'It goes' : 'They go'} to the Recycle Bin. Pictures and files stay in the workspace.`,
+        `${DELETED.goes(ON_WEB ? (names.length === 1 ? 'It is' : 'They are') : names.length === 1 ? 'It goes' : 'They go')} Pictures and files stay in the workspace.`,
         ...(links ? [`${links} link${links === 1 ? '' : 's'} in your notes will be left pointing at nothing.`] : []),
         ...(routes.length ? [`${routes.join(', ')} stop${routes.length === 1 ? 's' : ''} there, and will show the stop as removed.`] : []),
       ],
@@ -110,7 +111,7 @@ function ItemList() {
         }
         setTicked((t) => t.filter((id) => entryOf(id)));
         const n = going.length - failed.length;
-        bridge.toast(failed.length ? `Couldn't delete ${failed.join(', ')}` : n === 1 ? `${names[0]} is in the Recycle Bin` : `${n} items are in the Recycle Bin`);
+        bridge.toast(failed.length ? `Couldn't delete ${failed.join(', ')}` : n === 1 ? DELETED.done(names[0]) : ON_WEB ? `${n} items were deleted` : `${n} items are in the Recycle Bin`);
       },
     });
   };
@@ -243,16 +244,13 @@ function ItemForm({ entry, ...p }: { entry: MapEntry } & MapEditorProps) {
   const addFiles = async (kind: 'pictures' | 'files', list: FileList | null) => {
     const added: string[] = [];
     for (const file of list ?? []) {
-      const clean = file.name.replace(/[<>:"/\\|?*#%\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim() || 'file';
-      const dot = clean.lastIndexOf('.');
-      const [base, ext] = dot > 0 ? [clean.slice(0, dot), clean.slice(dot)] : [clean, ''];
       try {
-        let path = `/maps/${kind}/${clean}`;
-        for (let n = 2; await api.exists(path); n++) path = `/maps/${kind}/${base} ${n}${ext}`;
-        await api.writeNewFile(path, new Uint8Array(await file.arrayBuffer()));
+        const { name, bytes } = kind === 'pictures' ? await picked(file) : { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+        const path = await freeName(`/maps/${kind}`, name);
+        await api.writeNewFile(path, bytes);
         added.push(path);
-      } catch {
-        bridge.toast(`${file.name} couldn't be copied into the workspace`);
+      } catch (e) {
+        bridge.toast(`${file.name} couldn't be copied into the workspace${ON_WEB ? `. ${(e as Error).message}` : ''}`);
       }
     }
     attach(kind, added);
@@ -281,7 +279,7 @@ function ItemForm({ entry, ...p }: { entry: MapEntry } & MapEditorProps) {
     setConfirm({
       title: `Delete ${item.name}?`,
       lines: [
-        'It goes to the Recycle Bin. Its pictures and files stay in the workspace.',
+        `${DELETED.goes(ON_WEB ? 'It is' : 'It goes')} Its pictures and files stay in the workspace.`,
         ...(n ? [`${n} link${n === 1 ? '' : 's'} in your notes will be left pointing at nothing.`] : []),
         ...(routes.length ? [`It is a stop on ${routes.join(', ')}, which will show it as removed.`] : []),
       ],
@@ -291,7 +289,7 @@ function ItemForm({ entry, ...p }: { entry: MapEntry } & MapEditorProps) {
         const path = entryOf(id)?.path ?? entry.path;
         if (!(await api.trashFile(path).then(() => true, () => false))) return bridge.toast(`Couldn't delete ${item.name}`);
         dropItem(id);
-        bridge.toast(`${item.name} is in the Recycle Bin`);
+        bridge.toast(DELETED.done(item.name));
       },
     });
   };

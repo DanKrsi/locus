@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { isCanvas } from '../core/canvas';
 import { basename, fileKind } from '../core/link';
 import type { FileChange, Terminology, Version } from '../shared/api';
-import { api } from './api';
+import { api, ON_WEB, READ_ONLY } from './api';
+import { freeName, picked } from './files';
 import { Icon, kindIcon } from './icons';
 import { longDate, term } from './terms';
 
@@ -42,6 +43,31 @@ export function FileBrowser(p: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [renaming, setRenaming] = useState<{ path: string; value: string } | null>(null);
   const [reload, setReload] = useState(0);
+  /** Files picked from this device, waiting for a folder (the website: a computer's own folder is simply used). */
+  const [adding, setAdding] = useState<{ files: File[]; folder: string } | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const addFiles = async () => {
+    if (!adding) return;
+    const left: string[] = [];
+    const last: string[] = [];
+    for (const file of adding.files) {
+      try {
+        const { name, bytes } = await picked(file);
+        const path = await freeName(adding.folder, name);
+        await api.writeNewFile(path, bytes);
+        last.push(path);
+      } catch (e) {
+        left.push(`${file.name}: ${(e as Error).message}`);
+      }
+    }
+    localStorage.setItem('locus-add-folder', adding.folder);
+    setAdding(null);
+    setAddError(left.length ? left.join(' ') : null);
+    setReload((r) => r + 1);
+    if (last.length) setFilter(last.length === 1 ? basename(last[0]) : '');
+    if (last.length > 1) setFolded((old) => new Set([...(old ?? [])].filter((f) => !`${adding.folder.slice(1)}/`.startsWith(f + '/'))));
+  };
   /** Folders shown folded ("docs", "docs/old"). Every folder starts folded. */
   const [folded, setFolded] = useState<Set<string> | null>(null);
   const notesSide = p.side === 'notes';
@@ -60,7 +86,7 @@ export function FileBrowser(p: Props) {
 
   /** Rename/move button, or the inline path editor while renaming. */
   const renameControl = (path: string) => {
-    if (p.rev) return null;
+    if (p.rev || READ_ONLY) return null;
     if (renaming?.path === path) {
       return (
         <input
@@ -162,6 +188,11 @@ export function FileBrowser(p: Props) {
   useEffect(() => {
     if (folded === null && allowed.length) setFolded(new Set(folders.keys()));
   }, [allowed]);
+  const allFolders = useMemo(() => {
+    const all = new Set<string>();
+    for (const f of files) for (let i = f.path.lastIndexOf('/'); i > 0; i = f.path.lastIndexOf('/', i - 1)) all.add(f.path.slice(0, i));
+    return [...all].sort((a, b) => a.localeCompare(b));
+  }, [files]);
   const isFolded = (folder: string) => !!folded?.has(folder);
   const toggleFold = (folder: string) =>
     setFolded((old) => {
@@ -302,6 +333,17 @@ export function FileBrowser(p: Props) {
             </div>
           )}
         </div>
+        {addError && <div className="error-text" role="alert" style={{ padding: '0 16px 8px' }}>{addError}</div>}
+        {adding && (
+          <div className="add-files">
+            <span>Put {adding.files.length === 1 ? adding.files[0].name : `${adding.files.length} files`} in</span>
+            <select aria-label="Folder" value={adding.folder} onChange={(e) => setAdding({ ...adding, folder: e.target.value })}>
+              {[...new Set(['/files', ...allFolders])].map((f) => <option key={f} value={f}>{f.slice(1)}</option>)}
+            </select>
+            <button className="primary" onClick={() => void addFiles()}>Add</button>
+            <button className="outline" onClick={() => setAdding(null)}>Cancel</button>
+          </div>
+        )}
         <div className="dialog-foot">
           {!filter.trim() && folders.size > 0 && (
             <>
@@ -314,7 +356,25 @@ export function FileBrowser(p: Props) {
               <Icon name="history" /> {term(p.terminology, 'history')}
             </button>
           )}
-          {!accept && (
+          {ON_WEB && !READ_ONLY && !notesSide && !p.rev && (
+            <>
+              <button className="outline" title="Copy photos or documents from this device into the workspace" onClick={() => picker.current?.click()}><Icon name="plus" /> Add files…</button>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  const files = [...(e.target.files ?? [])];
+                  e.target.value = '';
+                  setAddError(null);
+                  const usual = localStorage.getItem('locus-add-folder');
+                  if (files.length) setAdding({ files, folder: usual && allFolders.includes(usual) ? usual : '/files' });
+                }}
+              />
+            </>
+          )}
+          {!accept && !ON_WEB && (
             <button
               className="outline"
               onClick={async () => {

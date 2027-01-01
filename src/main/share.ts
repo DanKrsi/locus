@@ -3,6 +3,7 @@
 import { promises as fs } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { exec } from './gitexec';
+import { copyName } from '../core/copyname';
 import { commitAll, ensureIdentity, SNAPSHOT_REF } from './git';
 
 export class ShareError extends Error {}
@@ -173,16 +174,6 @@ async function stage(root: string, path: string, n: 2 | 3): Promise<Buffer | nul
 export async function conflictSides(root: string, path: string): Promise<ConflictSides> {
   const author = (await tryGit(root, ['log', '-1', '--format=%an', 'MERGE_HEAD'])).stdout.trim() || 'their';
   return { mine: await stage(root, path, 2), theirs: await stage(root, path, 3), theirsAuthor: author };
-}
-
-/** Name for the second copy kept by "Keep both": "Loads (Jane's copy).xlsx". */
-export function copyName(path: string, author: string): string {
-  const dot = path.lastIndexOf('.');
-  const slash = path.lastIndexOf('/');
-  const stem = dot > slash ? path.slice(0, dot) : path;
-  const ext = dot > slash ? path.slice(dot) : '';
-  const who = author.split(/\s+/)[0] || 'their';
-  return `${stem} (${who === 'their' ? 'their' : who + "'s"} copy)${ext}`;
 }
 
 export async function resolve(root: string, path: string, choice: 'mine' | 'theirs' | 'both'): Promise<string | null> {

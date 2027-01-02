@@ -143,6 +143,54 @@ check('restart closes Claude Desktop and opens it again', after.length === 1 && 
   await app.close();
 }
 
+// 3c. A plugin installed from the marketplace, with a stand-in for the claude command. Updating it
+// succeeds even when the marketplace has nothing newer, so the dialog must go by the version after.
+{
+  const cliDir = join(out, 'fake-claude-cli');
+  await mkdir(cliDir, { recursive: true });
+  const state = join(cliDir, 'state.json');
+  await writeFile(
+    join(cliDir, 'cli.mjs'),
+    `import { readFileSync, writeFileSync } from 'node:fs';
+const file = ${JSON.stringify(state)};
+const s = JSON.parse(readFileSync(file, 'utf8'));
+const a = process.argv.slice(2).join(' ');
+if (a === 'plugin list --json') console.log(JSON.stringify([{ id: 'locus@locus', version: s.installed }]));
+else if (a === 'plugin marketplace update locus') { if (s.offline) { console.error('no network'); process.exit(1); } }
+else if (a === 'plugin update locus@locus') writeFileSync(file, JSON.stringify({ ...s, installed: s.published }));
+else process.exit(1);
+`,
+  );
+  await writeFile(join(cliDir, 'claude.cmd'), `@"${process.execPath}" "%~dp0cli.mjs" %*\r\n`);
+  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'Path';
+  const { app, win } = await launch({ [pathKey]: `${cliDir};${env[pathKey]}` });
+  const current = manifest.version;
+  const set = (s) => writeFile(state, JSON.stringify({ installed: '0.0.1', published: '0.0.1', ...s }));
+  await set({});
+  await win.getByTitle('Settings').waitFor({ timeout: 15000 });
+  await win.getByTitle('Settings').click();
+  await win.getByRole('button', { name: 'Set up Claude…' }).click();
+  const code = win.locator('.claude-row', { hasText: 'Claude Code' });
+  const update = async () => {
+    await code.getByRole('button', { name: 'Update' }).click({ timeout: 15000 });
+    await code.getByText('Working…').waitFor({ state: 'detached', timeout: 15000 });
+    await code.locator('.claude-msg').waitFor({ timeout: 15000 });
+    return (await code.locator('.claude-msg').innerText()).trim();
+  };
+  const same = await update();
+  check('an update that brought nothing newer is not called updated', /could only get Locus 0\.0\.1/.test(same) && (await code.locator('.claude-msg.bad').count()) === 1, same);
+  await win.screenshot({ path: join(out, 'nothing-newer.png') });
+  await set({ offline: true });
+  const offline = await update();
+  check('a marketplace that cannot be reached is reported', /no network/.test(offline), offline);
+  await set({ published: current });
+  const done = await update();
+  await code.getByText(`Connected · ${current}`).waitFor({ timeout: 15000 }).catch(() => undefined);
+  const text = (await code.innerText()).replace(/\n/g, ' / ');
+  check('a real update says so, and the window shows the new version', /Updated the Locus plugin/.test(done) && text.includes(`Connected · ${current}`) && !(await code.getByRole('button', { name: 'Update' }).count()), text);
+  await app.close();
+}
+
 // 4. Uninstalling removes only what Locus added.
 execFileSync(join(repo, 'node_modules', 'electron', 'dist', 'electron.exe'), [repo, '--remove-claude'], { env, timeout: 60000 });
 const last = await json(deskCfg);

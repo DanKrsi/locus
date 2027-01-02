@@ -570,6 +570,8 @@ opens the same dialog any time, with each app's status and a Connect / Update / 
   A marketplace plugin updates itself as soon as a release is published, so it can be newer than
   the app; that counts as connected (versions are compared as numbers, not for equality), no
   Update is offered, and the row says why.
+  After an update Locus checks the installed version again: if it is still older than the app (the
+  marketplace has nothing newer yet), the row says that instead of "Updated".
 - **Claude Desktop**: Locus adds a `locus` entry to `mcpServers` in
   `%APPDATA%\Claude\claude_desktop_config.json`, leaving everything else as it was and keeping the
   original as `claude_desktop_config.json.before-locus`; a file that isn't valid JSON is left alone.

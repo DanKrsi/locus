@@ -11,6 +11,7 @@ import { existsSync, promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ClaudeStatus } from '../shared/api';
+import { compareVersions } from '../core/version';
 
 const NAME = 'locus';
 
@@ -149,11 +150,23 @@ export async function connectClaude(target: 'code' | 'desktop'): Promise<{ ok: b
   const market = cli ? (await installedPlugins(cli)).find((x) => x.id.split('@')[0] === NAME && !x.id.endsWith('@skills-dir')) : undefined;
   if (cli && market) {
     // Installed from the marketplace: update it there rather than adding a second copy.
-    await run(cli, ['plugin', 'marketplace', 'update', market.id.split('@')[1]], 120000);
+    const refreshed = await run(cli, ['plugin', 'marketplace', 'update', market.id.split('@')[1]], 120000);
     const r = await run(cli, ['plugin', 'update', market.id], 120000);
-    return r.ok
-      ? { ok: true, message: 'Updated the Locus plugin in Claude Code. Start a new Claude Code session to use it.' }
-      : { ok: false, message: `Couldn't update the Locus plugin: ${r.out.trim().split('\n').pop()}` };
+    if (!r.ok) return { ok: false, message: `Couldn't update the Locus plugin: ${r.out.trim().split('\n').pop()}` };
+    // The command also succeeds when there was nothing newer to get (this app can be released before
+    // the plugin is), so look at what is installed now before saying it was updated.
+    const current = await bundledVersion();
+    const now = (await installedPlugins(cli)).find((x) => x.id === market.id)?.version;
+    if (!now) return { ok: false, message: "Couldn't check whether the Locus plugin was updated. Close this window and open it again to see its version." };
+    if (compareVersions(now, current) < 0) {
+      return {
+        ok: false,
+        message: refreshed.ok
+          ? `Claude Code could only get Locus ${now}; ${current} isn't available to it yet. Locus ${now} keeps working there. Try again later.`
+          : `Couldn't check for a newer Locus plugin: ${refreshed.out.trim().split('\n').pop()}`,
+      };
+    }
+    return { ok: true, message: 'Updated the Locus plugin in Claude Code. Start a new Claude Code session to use it.' };
   }
   await installSkillsDirPlugin(await bundledVersion());
   return { ok: true, message: 'Connected Claude Code. Start a new Claude Code session to use Locus there.' };

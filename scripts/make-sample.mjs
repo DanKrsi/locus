@@ -1,7 +1,7 @@
 // Builds the Locus demo workspace: the fewest files that show every feature. A note (also the
 // tour) with live views of the places it cites, a second note it links into, and a flowchart, over
 // a PDF standard in two editions, a small code file in three versions, a workbook, a slide deck,
-// an image and a short recording. Links are made by Locus's own MCP tools, so each is verified and
+// an image and a short recording, and a day out on the map. Links are made by Locus's own MCP tools, so each is verified and
 // records the version it was made from.
 // Usage: npm run build && npm run build:mcp && node scripts/make-sample.mjs [dest]   (default C:\dev\locus-sample)
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -90,6 +90,7 @@ const WAV = 'media/review.wav';
 const NOTE = 'notes/Start here.md';
 const REVIEW = 'notes/Design review.md';
 const FLOW = 'notes/flow.canvas';
+const DAY = 'notes/A day in Lisbon.md';
 
 console.log('Writing history…');
 await putFile(PDF, await edition(2014));
@@ -202,13 +203,60 @@ await put(REVIEW, review(''));
 R.review = await ref({ path: REVIEW, label: 'Design review' });
 R.reviewOpen = await ref({ path: REVIEW, label: 'its open items', heading: 'Open items' });
 
+// ---------- The map: a made-up day among public places ----------
+
+// Positions are Wikipedia's. The road between the stops is looked up once, here, and kept in the route.
+const mapped = await call('write_map_items', {
+  items: [
+    { name: 'Jerónimos Monastery', lat: 38.69778, lon: -9.20611, icon: 'landmark', color: '#1d4f91', labels: ['Morning'], time: '10:00', notes: 'The day starts here. Notes on a place are **markdown**, and can link to files like any other note.' },
+    { name: 'Monument of the Discoveries', lat: 38.69361, lon: -9.20572, icon: 'camera', color: '#1d4f91', labels: ['Morning'], time: '11:30', notes: 'On the river, across the gardens from the monastery.' },
+    { name: 'Belém Tower', lat: 38.69167, lon: -9.21611, icon: 'landmark', color: '#1d4f91', labels: ['Morning'], time: '12:15', notes: 'Along the water from the monument.' },
+    { name: 'São Jorge Castle', lat: 38.71389, lon: -9.13361, icon: 'star', color: '#c2410c', labels: ['Afternoon'], time: '15:00', notes: 'Across town, on the hill above the old quarter.' },
+    { name: 'Belém', type: 'area', box: [-9.221, 38.69, -9.192, 38.701], color: '#0e7490' },
+    {
+      name: 'The day, stop by stop', type: 'route', color: '#1f5c45',
+      stops: [{ item: 'Jerónimos Monastery' }, { item: 'Monument of the Discoveries' }, { item: 'Belém Tower' }, { item: 'São Jorge Castle' }],
+      travel: [{ mode: 'walk' }, { mode: 'walk' }, { mode: 'drive' }],
+    },
+  ],
+});
+if (/couldn't be looked up|no road from/.test(mapped)) throw new Error(`The route has no roads; try again later.\n${mapped}`);
+const onMap = (name) => {
+  const line = mapped.split('\n').find((l) => l.startsWith(`- [${name}](`));
+  if (!line) throw new Error(`No link for ${name}`);
+  return line.slice(2).replace(/ {2}\(.*$/, ''); // what follows a link is where it was placed
+};
+const M = {
+  monastery: onMap('Jerónimos Monastery'), monument: onMap('Monument of the Discoveries'), tower: onMap('Belém Tower'), castle: onMap('São Jorge Castle'),
+  belem: onMap('Belém'), route: onMap('The day, stop by stop'), morning: onMap('Morning'), afternoon: onMap('Afternoon'),
+};
+await put(
+  DAY,
+  `# A day in Lisbon
+
+A made-up day out, to show the map. Click a place and the map goes to it.
+
+| When | Where |
+| --- | --- |
+| 10:00 | ${M.monastery} |
+| 11:30 | ${M.monument} |
+| 12:15 | ${M.tower} |
+| 15:00 | ${M.castle} |
+
+The first three are close together in ${M.belem}. ${M.route} joins all four: two walks, then a drive across town.
+
+A label shows everything that carries it: ${M.morning} or ${M.afternoon}.
+`,
+);
+R.day = await ref({ path: DAY, label: 'A day in Lisbon' });
+
 // ---------- The note (also the tour) ----------
 
 await put(
   NOTE,
   `# Locus demo
 
-Two notes, a flowchart and a few files, to show what Locus does. Click any green link to jump to the exact place it cites; hover one for a preview. Press **Tour** to step through every link in order.
+Three notes, a flowchart, a map and a few files, to show what Locus does. Click any green link to jump to the exact place it cites; hover one for a preview. Press **Tour** to step through every link in order.
 
 ## PDF
 
@@ -260,6 +308,10 @@ Notes link to each other: ${R.review} is a second note, and ${R.reviewOpen} goes
 
 ${R.flow} is a flowchart of \`check()\`: a loop inside a loop, a decision, and code citations in its boxes.
 
+## Map
+
+Places link the same way: ${M.tower} is a pin, ${M.belem} an area, ${M.route} a route, and ${M.morning} every place with that label. ${R.day} puts them together.
+
 ## Try it
 
 - [ ] Open a document on the right, select something, and press **Cite** to link it here.
@@ -267,6 +319,7 @@ ${R.flow} is a flowchart of \`check()\`: a loop inside a loop, a decision, and c
 - [ ] Rename \`src/margins.py\` from Open (Ctrl+P): the live links here follow it.
 - [ ] Open **Version history** from Open, and look at what each version changed. Open an older \`src/margins.py\` there and press **Restore this version** to put it back as it was.
 - [ ] Hover a link and press **Edit** to point it at another page, cell or version, without touching any markdown.
+- [ ] Right-click the map to add a place of your own, then press **Cite in note** on its card.
 - [ ] Right-click this note's tab and choose **Export as a web page…** or **Export as PDF…** to send it to someone.
 - [ ] Press **Claude** at the top and ask about this note, for example "what did the review decide?". Claude sees what's open and asks before changing anything. (It uses your own Claude Code.)
 - [ ] This link is deliberately broken: [old analysis](/docs/old-analysis.pdf#page=2). Back to the [top](${heading('locus-demo')}).
@@ -274,7 +327,7 @@ ${R.flow} is a flowchart of \`check()\`: a loop inside a loop, a decision, and c
 );
 
 // The repository's front page on GitHub: how to open the demo.
-await put('README.md', "# Locus demo\n\nA small workspace for trying [Locus](https://github.com/DanKrsi/locus): two notes and a\nflowchart that link into a PDF, some code, a spreadsheet, slides, an image and a recording,\nacross three versions.\n\n## Open it\n\nDownload `Locus-demo.locus` from the\n[Locus release](https://github.com/DanKrsi/locus/releases/latest) and double-click it.\n\nThen open **notes/Start here.md**, click any green link, or press **Tour**.\n");
+await put('README.md', "# Locus demo\n\nA small workspace for trying [Locus](https://github.com/DanKrsi/locus): three notes and a\nflowchart that link into a PDF, some code, a spreadsheet, slides, an image, a recording and a map,\nacross three versions.\n\n## Open it\n\nDownload `Locus-demo.locus` from the\n[Locus release](https://github.com/DanKrsi/locus/releases/latest) and double-click it.\n\nThen open **notes/Start here.md**, click any green link, or press **Tour**.\n");
 
 // The second note links back to the first.
 await put(REVIEW, review(`Back to ${await ref({ path: NOTE, label: 'the demo' })}.`));
@@ -287,7 +340,7 @@ const v3 = await commit('Notes added', '2026-03-10T14:40:00');
 
 console.log('Checking links…');
 let problems = 0;
-for (const path of [NOTE, REVIEW, FLOW]) {
+for (const path of [NOTE, REVIEW, DAY, FLOW]) {
   const text = await call('validate_note', { path });
   const lines = text.split('\n').filter((l) => /^(BROKEN|WARNING)/.test(l));
   // The one deliberate broken link is expected.
